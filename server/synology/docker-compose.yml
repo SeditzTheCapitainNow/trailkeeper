@@ -1,0 +1,21 @@
+# TrailKeeper sync server for Synology Container Manager
+# Project folder: /volume1/docker/trailkeeper  (this file lives there)
+services:
+  trailkeeper:
+    build: .
+    image: trailkeeper-server:latest
+    container_name: trailkeeper
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - TZ=America/Los_Angeles
+      - TK_NAME=TrailKeeper (Synology)
+      - TK_DATA_DIR=/data
+      - TK_PHOTO_DIR=/photos
+    volumes:
+      # trail/hike database + thumbnail cache
+      - ./data:/data
+      # hike photos -> your Synology "Photos" folder, sorted as TrailKeeper/<Trail>/<Date>/
+      # (the TrailKeeper folder must exist before you build)
+      - /volume1/Photos/TrailKeeper:/photos

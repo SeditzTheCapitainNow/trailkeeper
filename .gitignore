@@ -1,0 +1,44 @@
+# --- Signing keys: never commit these ---
+*.keystore
+*.jks
+android/keystore.properties
+watch/developer_key*
+*.der
+*.pem
+
+# --- Android build ---
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+
+# --- Watch build output ---
+watch/out/
+watch/bin/
+*.prg
+*.prg.debug.xml
+
+# --- Server data (your trails, hikes and photos) ---
+server/data/
+server/synology/data/*
+!server/synology/data/.keep
+__pycache__/
+*.pyc
+.venv/
+
+# --- Logs and crash dumps ---
+build-log.txt
+device-log.txt
+watch-build-log.txt
+logcat*.txt
+CIQ_LOG*
+
+# --- OS / editor clutter ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+node_modules/

@@ -1,0 +1,11 @@
+project.manifest = manifest.xml
+
+# Watches with maps (epix) use the map screen; the black-and-white Instinct 2 family
+# draws the track itself and uses its round top-right window.
+base.excludeAnnotations = mono
+instinct2.excludeAnnotations = map
+instinct2s.excludeAnnotations = map
+instinct2x.excludeAnnotations = map
+instinct2.resourcePath = resources;resources-instinct2
+instinct2s.resourcePath = resources;resources-instinct2s
+instinct2x.resourcePath = resources;resources-instinct2x

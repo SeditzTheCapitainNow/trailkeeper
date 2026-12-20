@@ -1,0 +1,15 @@
+services:
+  trailkeeper:
+    build: .
+    container_name: trailkeeper
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - TK_NAME=TrailKeeper Home
+      # Match photo folder timestamps to your local time
+      - TZ=America/Los_Angeles
+    volumes:
+      # Change the left side to where you want trail data + photos kept
+      # (e.g. a folder on the network drive Emby uses).
+      - ./data:/data

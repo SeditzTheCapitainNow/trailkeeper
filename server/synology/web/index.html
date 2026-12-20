@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrailKeeper</title>
+  <link rel="stylesheet" href="/web/web.css">
+  <script src="/web/theme.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="logo">&#9968;</span> TrailKeeper</div>
+    <nav id="tabs">
+      <a href="#/trails" data-tab="trails">Trails</a>
+      <a href="#/hikes" data-tab="hikes">Hikes</a>
+      <a href="#/photos" data-tab="photos">Photos</a>
+    </nav>
+    <div class="right">
+      <span id="counts" class="muted"></span>
+      <button id="units" class="ghost" title="Switch units">mi</button>
+      <a id="displayBtn" class="ghost" href="#/display" title="Display &amp; themes">&#9680; Display</a>
+    </div>
+  </header>
+  <div id="main">
+    <aside id="side"></aside>
+    <section id="mapwrap">
+      <div id="map"></div>
+      <div class="map-tools">
+        <button id="findBtn" class="primary">&#10133; Find more trails here</button>
+        <button id="hikesBtn" class="tool" title="Show my recorded hikes">Hikes</button>
+        <button id="layerBtn" class="tool" title="Topo / satellite">Satellite</button>
+        <button id="fitBtn" class="tool" title="Show all trails">All</button>
+      </div>
+      <div id="mapnote" class="mapnote" hidden></div>
+      <div id="importCard" class="card floating" hidden></div>
+    </section>
+    <section id="gallery" hidden></section>
+  </div>
+  <div id="lightbox" hidden></div>
+  <div id="toast" hidden></div>
+  <script src="/web/geo.js"></script>
+  <script src="/web/map.js"></script>
+  <script src="/web/trim.js"></script>
+  <script src="/web/parts.js"></script>
+  <script src="/web/web.js"></script>
+  <div id="trimOverlay" hidden></div>
+</body>
+</html>

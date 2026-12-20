@@ -1,0 +1,29 @@
+TrailKeeper on Synology (10.0.0.110)
+====================================
+
+1. Folders (File Station)
+   - Upload this whole "trailkeeper" folder into the "docker" shared folder,
+     so you have  /docker/trailkeeper/docker-compose.yml  and  /docker/trailkeeper/data
+   - In the "Photos" folder, create a folder named  TrailKeeper  (so  /Photos/TrailKeeper  exists)
+
+2. Container Manager > Project > Create
+   - Project name: trailkeeper
+   - Path: /docker/trailkeeper
+   - Source: "Use existing docker-compose.yml"
+   - Next (skip Web Station portal) > Done. It builds the image (needs internet, ~1-2 min) and starts it.
+
+   Updating later: replace the files in /docker/trailkeeper with the new ones (keep the data folder),
+   then Container Manager > Project > trailkeeper > Action > Build. It rebuilds and restarts.
+
+3. Check: open http://10.0.0.110:8787 in a browser -> "TrailKeeper sync server is running."
+   In the phone app: Settings > server http://10.0.0.110:8787 > Test.
+
+Notes
+- Photos appear in Synology Photos under the TrailKeeper folder. If they don't show right away, run Settings > Re-index in Synology Photos.
+- If your shared folders are on a volume other than volume1, change the /volume1/... line in docker-compose.yml.
+- If DSM's firewall is on, allow TCP 8787 (Control Panel > Security > Firewall).
+- Loading trails (app Settings > Load trails) needs the NAS to reach overpass-api.de and api.open-meteo.com.
+  The first load of all three areas can take several minutes.
+- Web interface: open http://10.0.0.110:8787 in a browser on your home network for the map, trails,
+  hike history, photos and "Find more trails here". It has no password - keep it on your home network
+  (don't port-forward 8787 on your router).

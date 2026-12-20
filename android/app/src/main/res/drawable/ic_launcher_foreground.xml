@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- mountains -->
+    <path android:fillColor="#8FBC8F" android:pathData="M26,74 L46,42 L56,56 L64,46 L82,74 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M46,42 L52,51.5 L47,49 L43,53 L41,50 Z" />
+    <!-- trail -->
+    <path android:strokeColor="#E8590C" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M36,80 C46,72 40,66 52,62 C62,59 58,54 64,50" />
+</vector>
