@@ -436,4 +436,27 @@ The workflow builds the APK and creates the release with the APK and the watch a
 
 ## License
 
-*License to be decided.* Until a license file is added, all rights are reserved by the author.
+TrailKeeper is free software, released under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE).
+
+```
+TrailKeeper - self-hosted hiking app, Garmin watch app and home sync server
+Copyright (C) 2026 SeditzTheCapitainNow
+
+This program is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See the GNU General Public License for more details.
+```
+
+In short: you may use, study, change and share TrailKeeper, including commercially. If you **distribute** it or a modified version, you must make the source code available under the same license, so it stays open.
+
+**Additional permission (GPL v3 section 7): Garmin SDKs.** The Android app links Garmin's **Connect IQ Mobile SDK**, and the watch app is built with Garmin's **Connect IQ SDK**. Both are proprietary and under Garmin's own license terms. As an additional permission, the licensors of TrailKeeper allow you to convey covered works that are linked or combined with those Garmin SDKs, as long as everything else complies with the GPL. The Garmin SDKs themselves are not covered by this license and are not included in this repository.
+
+**Not covered by this license:**
+- Trail data imported from OpenStreetMap stays under the [ODbL](https://www.openstreetmap.org/copyright).
+- Garmin, AllTrails and other trademarks belong to their owners.
+
+**About AI-generated code:** most of this code was written by an AI assistant (see the notice at the top). Copyright rules for AI-generated material are still unsettled, and parts of it may not be eligible for copyright. The license expresses how the author intends the project to be shared and used.
