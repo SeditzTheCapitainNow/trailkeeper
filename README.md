@@ -31,6 +31,7 @@
 - [Troubleshooting](#troubleshooting)
 - [Building from source and development](#building-from-source-and-development)
 - [Server API](#server-api)
+- [Releases](#releases)
 - [Credits](#credits)
 - [License](#license)
 
@@ -413,6 +414,16 @@ All JSON. No authentication, so keep it on your LAN.
 | `POST /api/resolve-link` | Expand a short AllTrails share link (reads the redirect only) |
 | `POST /api/import/osm`, `GET /api/import/status` | Start a trail import (preset regions or `areas: [{bbox:[s,w,n,e]}]`) and check its progress |
 | `GET /api/export/<trails\|hikes\|photos>.json` | Export everything |
+
+## Releases
+
+Releases are published by GitHub Actions. To make one:
+
+1. Build the watch apps (`tk-watch-build.bat`) and put the new `.prg` files on the **`prebuilt`** branch, in `watch/`.
+2. Optionally add release notes at `.github/release-notes/vX.Y.Z.md`.
+3. Push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The workflow builds the APK and creates the release with the APK and the watch apps attached.
 
 ## Credits
 

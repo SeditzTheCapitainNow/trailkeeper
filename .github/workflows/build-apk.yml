@@ -2,12 +2,11 @@ name: Build TrailKeeper APK
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
+    tags: ['v*']          # pushing a version tag publishes a GitHub Release
   workflow_dispatch: {}
 
 permissions:
-  contents: write   # lets a release build attach its APK to the release
+  contents: write         # needed to create the release
 
 jobs:
   build:
@@ -28,12 +27,24 @@ jobs:
         with:
           name: TrailKeeper-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
-      # When a GitHub Release is published, attach the APK to it as TrailKeeper-<tag>.apk
-      - name: Attach APK to the release
-        if: github.event_name == 'release'
+
+      # ---- releases: only for version tags (v1.0.0, v1.1.0, ...) ----
+      # Watch apps can't be built here (Garmin's SDK needs a login and the owner's private
+      # developer key), so ready-built .prg files are kept on the "prebuilt" branch.
+      - name: Get prebuilt watch apps
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v4
+        with:
+          ref: prebuilt
+          path: prebuilt
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk "TrailKeeper-${TAG}.apk"
-          gh release upload "$TAG" "TrailKeeper-${TAG}.apk" --clobber --repo "$GITHUB_REPOSITORY"
+          NOTES=".github/release-notes/${TAG}.md"
+          [ -f "$NOTES" ] || { echo "TrailKeeper ${TAG}. See README.md." > /tmp/notes.md; NOTES=/tmp/notes.md; }
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "TrailKeeper ${TAG}" --notes-file "$NOTES" \
+            "TrailKeeper-${TAG}.apk" prebuilt/watch/*.prg
