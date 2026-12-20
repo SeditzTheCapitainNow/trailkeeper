@@ -5,6 +5,7 @@ using Toybox.Graphics;
 using Toybox.Lang;
 using Toybox.Math;
 using Toybox.Position;
+using Toybox.Sensor;
 using Toybox.System;
 using Toybox.Timer;
 using Toybox.WatchUi;
@@ -239,8 +240,16 @@ module Pages {
         return c;
     }
 
-    // Instinct: the round window (top right) shows distance left on the trail,
-    // or distance hiked when there's no saved trail
+    // current heart rate: from the activity while recording, else straight from the sensor
+    function heartRate() {
+        var info = Activity.getActivityInfo();
+        if (info != null && info.currentHeartRate != null) { return info.currentHeartRate; }
+        var si = Sensor.getInfo();
+        if (si != null && si.heartRate != null) { return si.heartRate; }
+        return null;
+    }
+
+    // Instinct: the round window (top right) shows your heart rate
     function drawSub(dc, h) {
         if (!isMono() || !(WatchUi has :getSubscreen)) { return; }
         var b = WatchUi.getSubscreen();
@@ -250,21 +259,15 @@ module Pages {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(cx, cy, b.width / 2);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        var label = "DIST";
-        var m = 0;
-        if (h.routeLeft != null) {
-            label = "LEFT";
-            m = h.routeLeft;
-        } else {
-            var info = Activity.getActivityInfo();
-            m = (info != null && info.elapsedDistance != null && h.state != :idle) ? info.elapsedDistance : 0;
-        }
-        var unit = Fmt.statute() ? 1609.344 : 1000.0;
-        var v = m / unit;
-        var txt = v >= 10 ? v.toNumber().toString() : v.format("%.1f");
-        dc.drawText(cx, cy - b.height * 0.30, Graphics.FONT_XTINY, label, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(cx, cy + b.height * 0.02, Graphics.FONT_SMALL, txt, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(cx, cy + b.height * 0.30, Graphics.FONT_XTINY, Fmt.statute() ? "mi" : "km", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        // small heart
+        var r = b.width * 0.065;
+        var hy = cy - b.height * 0.27;
+        dc.fillCircle(cx - r, hy, r);
+        dc.fillCircle(cx + r, hy, r);
+        dc.fillPolygon([[cx - 2 * r, hy + r * 0.3], [cx + 2 * r, hy + r * 0.3], [cx, hy + r * 2.6]]);
+        var hr = heartRate();
+        dc.drawText(cx, cy + b.height * 0.04, Graphics.FONT_SMALL, hr != null ? hr.toString() : "--", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(cx, cy + b.height * 0.31, Graphics.FONT_XTINY, "bpm", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
     function startTimer() {
@@ -618,7 +621,8 @@ class TrackView extends WatchUi.View {
         }
         // bottom: distance so far
         if (h.state != :idle) {
-            dc.drawText(w / 2, ht * 0.86, Graphics.FONT_XTINY, Fmt.dist(info != null ? info.elapsedDistance : 0), Graphics.TEXT_JUSTIFY_CENTER);
+            dc.drawText(w / 2, ht * 0.86, Graphics.FONT_XTINY, Fmt.dist(info != null ? info.elapsedDistance : 0)
+                + (h.routeLeft != null ? " - " + Fmt.dist(h.routeLeft) + " left" : ""), Graphics.TEXT_JUSTIFY_CENTER);
         } else {
             dc.drawText(w / 2, ht * 0.86, Graphics.FONT_XTINY, Pages.gpsText(h), Graphics.TEXT_JUSTIFY_CENTER);
         }
@@ -654,12 +658,21 @@ class HikeClockView extends WatchUi.View {
         var mono = isMono();
         // heart rate (top; top-left on the Instinct)
         var hr = (info != null && info.currentHeartRate != null) ? info.currentHeartRate.toString() : "--";
-        var hx = mono ? w * 0.14 : w / 2 - w * 0.10;
-        var hy = mono ? ht * 0.20 : ht * 0.175;
-        dc.setColor(Pages.col(Graphics.COLOR_RED), Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(hx, hy, w * 0.018 + (mono ? 1 : 0));
-        dc.setColor(Pages.col(Graphics.COLOR_WHITE), Graphics.COLOR_TRANSPARENT);
-        dc.drawText(hx + w * 0.04, hy, Graphics.FONT_SMALL, hr, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+        if (mono) {
+            // heart rate is in the round window; top left shows what's left of the trail
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            if (h.routeLeft != null) {
+                dc.drawText(w * 0.08, ht * 0.12, Graphics.FONT_XTINY, "LEFT", Graphics.TEXT_JUSTIFY_LEFT);
+                dc.drawText(w * 0.08, ht * 0.20, Graphics.FONT_SMALL, Fmt.dist(h.routeLeft), Graphics.TEXT_JUSTIFY_LEFT);
+            }
+        } else {
+            var hx = w / 2 - w * 0.10;
+            var hy = ht * 0.175;
+            dc.setColor(Pages.col(Graphics.COLOR_RED), Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(hx, hy, w * 0.018);
+            dc.setColor(Pages.col(Graphics.COLOR_WHITE), Graphics.COLOR_TRANSPARENT);
+            dc.drawText(hx + w * 0.04, hy, Graphics.FONT_SMALL, hr, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+        }
 
         // time of day (center), following the watch's 12/24-hour setting
         var ct = System.getClockTime();

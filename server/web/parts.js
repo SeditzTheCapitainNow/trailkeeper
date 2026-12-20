@@ -325,5 +325,67 @@
     return best;
   }
 
-  window.Parts = { markFor, COLORS, list, label, autoName, trailIds, onTrail, multi, title, partAt, trailAt, ranges, partStats, guessTrail, apply, asRoute, editor };
+  // Photo spots live in h.marks as [time, lat, lon] (marked on the watch, gold pins) or
+  // [time, lat, lon, "a"] (added afterwards from a photo's GPS or by hand, blue pins).
+  const SPOT_COLORS = { watch: "#f59f00", added: "#1c7ed6" };
+  const isAdded = (m) => !!(m && m[3]);
+  const spotColor = (m) => (isAdded(m) ? SPOT_COLORS.added : SPOT_COLORS.watch);
+
+  // The spot a photo belongs to: one it was put on by hand, else the nearest in time (5 min)
+  function spotOf(h, p) {
+    if (!h || !p) return null;
+    if (p.spotT && h.marks) { const m = h.marks.find((k) => k[0] === p.spotT); if (m) return m; }
+    return markFor(h, p.takenAt);
+  }
+
+  // Did this photo's position come from its own GPS (not copied from a spot or the track)?
+  function ownGps(h, p) {
+    if (p.gps != null) return !!p.gps;
+    if (p.lat == null || p.spotT) return false;
+    if (h) {
+      const mk = markFor(h, p.takenAt);
+      if (mk && Math.abs(mk[1] - p.lat) < 1e-7 && Math.abs(mk[2] - p.lon) < 1e-7) return false;
+      const pos = h.track && h.track.length > 1 && window.Geo ? Geo.positionAt(h.track, p.takenAt) : null;
+      if (pos && Geo.dist(pos, [p.lat, p.lon]) < 0.5) return false;
+    }
+    return true;
+  }
+
+  // A photo with its own GPS, linked to hike h, gets a blue photo spot where it was taken,
+  // unless the watch marked a spot within 5 minutes (the photo joins that one), an added
+  // spot is already right there, or the person removed a spot at that time. True if h changed.
+  function autoSpot(h, p) {
+    if (!h || !p || !p.takenAt || p.lat == null || p.spotT || !ownGps(h, p)) return false;
+    const t0 = h.startedAt || 0, t1 = h.endedAt || Infinity;
+    if (p.takenAt < t0 - MARK_WINDOW || p.takenAt > t1 + MARK_WINDOW) return false;
+    if ((h.spotsRemoved || []).some((t) => Math.abs(t - p.takenAt) < 1000)) return false;
+    const marks = h.marks || [];
+    if (marks.some((m) => !isAdded(m) && Math.abs(m[0] - p.takenAt) <= MARK_WINDOW)) return false;
+    if (marks.some((m) => isAdded(m) && Math.abs(m[0] - p.takenAt) <= MARK_WINDOW && window.Geo && Geo.dist([m[1], m[2]], [p.lat, p.lon]) < 40)) return false;
+    h.marks = [...marks, [p.takenAt, p.lat, p.lon, "a"]].sort((a, b) => a[0] - b[0]);
+    return true;
+  }
+
+  // Nearest track point to a tapped spot (for adding a photo spot by hand): {i, pt} or null
+  function nearestTrackPoint(h, ll, maxM = 120) {
+    if (!h || !h.track || !h.track.length || !window.Geo) return null;
+    let best = -1, bd = maxM;
+    for (let i = 0; i < h.track.length; i++) { const d = Geo.dist(h.track[i], ll); if (d < bd) { bd = d; best = i; } }
+    return best < 0 ? null : { i: best, pt: h.track[best] };
+  }
+
+  function addSpot(h, pt) {
+    const t = pt[3] || h.startedAt || Date.now();
+    if ((h.marks || []).some((m) => m[0] === t)) return null;
+    const m = [t, pt[0], pt[1], "a"];
+    h.marks = [...(h.marks || []), m].sort((a, b) => a[0] - b[0]);
+    return m;
+  }
+
+  function removeSpot(h, m) {
+    h.marks = (h.marks || []).filter((k) => k !== m && k[0] !== m[0]);
+    h.spotsRemoved = [...new Set([...(h.spotsRemoved || []), m[0]])];
+  }
+
+  window.Parts = { markFor, spotOf, ownGps, autoSpot, nearestTrackPoint, addSpot, removeSpot, isAdded, spotColor, SPOT_COLORS, COLORS, list, label, autoName, trailIds, onTrail, multi, title, partAt, trailAt, ranges, partStats, guessTrail, apply, asRoute, editor };
 })();

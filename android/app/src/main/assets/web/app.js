@@ -158,11 +158,52 @@
       if (p.lat == null) {
         const mk = Parts.markFor(h, p.takenAt);
         const pos = mk ? [mk[1], mk[2]] : Geo.positionAt(h.track, p.takenAt);
-        if (pos) { p.lat = pos[0]; p.lon = pos[1]; }
-      }
+        if (pos) { p.lat = pos[0]; p.lon = pos[1]; p.gps = false; }
+      } else if (p.gps == null) p.gps = true;
       await DB.save("photos", p);
       n++;
     }
+    await spotsFromPhotos([h]);
+    return n;
+  }
+
+  // Photos with their own GPS, linked to a hike, get a blue photo spot where they were taken
+  // (unless the watch marked one within 5 minutes; then they join that one). Returns how many.
+  async function spotsFromPhotos(hikes) {
+    let added = 0;
+    for (const h of hikes || S.hikes) {
+      if (!h) continue;
+      const before = (h.marks || []).length;
+      for (const p of S.photos) if (p.hikeId === h.id && !p.deleted) Parts.autoSpot(h, p);
+      const n = (h.marks || []).length - before;
+      if (n > 0) { added += n; await DB.save("hikes", h); }
+    }
+    return added;
+  }
+
+  // Photos still unsorted get another look whenever hikes may have changed (app start, after a
+  // sync, a hike arriving from the watch): e.g. photos added during a watch hike, before the
+  // hike itself reached the phone. Photos you moved to "Unsorted" yourself are left alone.
+  async function relinkUnsorted() {
+    let n = 0;
+    for (const p of S.photos) {
+      if (p.hikeId || p.manual || !p.takenAt) continue;
+      const h = matchHike(p.takenAt, p.trailId);
+      if (!h) continue;
+      if (p.trailId && h.trailId && !Parts.onTrail(h, p.trailId)) continue; // filed under another trail on purpose
+      p.hikeId = h.id;
+      p.trailId = Parts.trailAt(h, p.takenAt) || p.trailId || null;
+      if (p.lat == null) {
+        const mk = Parts.markFor(h, p.takenAt);
+        const pos = mk ? [mk[1], mk[2]] : Geo.positionAt(h.track, p.takenAt);
+        if (pos) { p.lat = pos[0]; p.lon = pos[1]; p.gps = false; }
+      } else if (p.gps == null) p.gps = true;
+      await DB.save("photos", p);
+      n++;
+    }
+    const spots = await spotsFromPhotos();
+    if (n || spots) await loadAll();
+    if (spots) toast(`Added ${spots} photo spot${spots > 1 ? "s" : ""} from where your photos were taken`, 4000);
     return n;
   }
 
@@ -188,8 +229,11 @@
       if (hike) matched++;
       const trailId = (hike ? Parts.trailAt(hike, takenAt) : null) || ctx.trailId || null;
       let lat = ex.lat ?? null, lon = ex.lon ?? null;
-      // no GPS in the photo: put it at the watch photo spot it was taken at (matched by time)
-      const mk = lat == null && hike ? Parts.markFor(hike, takenAt) : null;
+      const gps = lat != null;
+      // no GPS in the photo: put it at the spot it was added to, or the photo spot it was
+      // taken at (matched by time)
+      const spot = ctx.spotT && hike ? (hike.marks || []).find((m) => m[0] === ctx.spotT) : null;
+      const mk = lat == null && hike ? spot || Parts.markFor(hike, takenAt) : null;
       if (mk) { lat = mk[1]; lon = mk[2]; }
       if (lat == null && hike) {
         const pos = Geo.positionAt(hike.track, takenAt);
@@ -202,7 +246,7 @@
       if (thumb) await DB.blobPut(id + ":t", thumb.blob);
       if (preview) await DB.blobPut(id + ":p", preview.blob);
       await DB.save("photos", {
-        id, hikeId: hike?.id || null, trailId, takenAt, lat, lon,
+        id, hikeId: hike?.id || null, trailId, takenAt, lat, lon, gps, spotT: spot ? spot[0] : null,
         filename: f.name, mime: f.type, size: f.size,
         width: thumb?.w || null, height: thumb?.h || null,
         createdAt: Date.now(), hasOriginal: true, uploaded: false, hasThumb: !!thumb,
@@ -211,7 +255,10 @@
       added++;
     }
     await loadAll();
+    const spots = added ? await spotsFromPhotos() : 0;
+    if (spots) await loadAll();
     const parts = [`Added ${added} photo${added === 1 ? "" : "s"}`];
+    if (spots) parts.push(`${spots} new photo spot${spots > 1 ? "s" : ""} from their GPS`);
     if (!ctx.hikeId) parts.push(`${matched} matched to hikes by time`);
     if (dupes) parts.push(`${dupes} already added`);
     toast(parts.join(" · "), 4000);
@@ -240,15 +287,15 @@
       if (best.mark) {
         hike = ctx.hike;
         mark = best.mark;
-        list = photos.filter((p) => p.takenAt && Parts.markFor(hikeOf(p) || hike, p.takenAt) === mark).sort((x, y) => x.takenAt - y.takenAt);
-        title = `Photo spot · ${fmt.time(mark[0])}`;
+        list = photos.filter((p) => Parts.spotOf(hikeOf(p) || hike, p) === mark).sort((x, y) => (x.takenAt || 0) - (y.takenAt || 0));
+        title = `${Parts.isAdded(mark) ? "Added photo spot" : "Photo spot"} · ${fmt.time(mark[0])}`;
       } else {
         // every photo stacked on that spot
         const [bx, by] = map.project(best.lat, best.lon);
         list = photos.filter((p) => p.lat != null && Math.hypot(map.project(p.lat, p.lon)[0] - bx, map.project(p.lat, p.lon)[1] - by) < 16).sort((x, y) => (x.takenAt || 0) - (y.takenAt || 0));
         const p0 = list[0];
         hike = p0 ? hikeOf(p0) : null;
-        mark = p0 && hike ? Parts.markFor(hike, p0.takenAt) : null;
+        mark = p0 && hike ? Parts.spotOf(hike, p0) : null;
         title = p0 && p0.takenAt ? `${fmt.date(p0.takenAt)} · ${fmt.time(p0.takenAt)}` : "Photo";
       }
       const links = [];
@@ -258,11 +305,15 @@
       pop.className = "photo-pop";
       pop.innerHTML = `<div class="pp-head"><b>${esc(title)}</b>${list.length > 1 ? `<span class="small muted">${list.length} photos</span>` : ""}<button class="pp-x" aria-label="Close">&#10005;</button></div>
         ${list.length ? `<div class="pp-strip">${list.map((p, i) => `<div class="pp-th" data-i="${i}"><span>${p.takenAt ? fmt.time(p.takenAt) : ""}</span></div>`).join("")}</div>`
-          : `<div class="small muted">Marked on your watch. No photo taken within 5 minutes of ${fmt.time(mark[0])} yet; add this hike's photos to fill it in.</div>`}
-        ${links.length ? `<div class="pp-links small">${links.join("")}</div>` : ""}`;
+          : `<div class="small muted">${Parts.isAdded(mark) ? "Added by you." : "Marked on your watch."} No photos on it yet${Parts.isAdded(mark) ? "" : ` (none taken within 5 minutes of ${fmt.time(mark[0])})`}.</div>`}
+        ${links.length ? `<div class="pp-links small">${links.join("")}</div>` : ""}
+        ${best.mark && ctx.hike && ctx.onSpot ? `<div class="pp-acts"><button class="btn small" data-spotadd>+ Add photos here</button>${Parts.isAdded(mark) ? `<button class="btn small secondary" data-spotdel>Remove spot</button>` : ""}</div>` : ""}`;
       mapEl.appendChild(pop);
       pop.querySelector(".pp-x").onclick = (e) => { e.stopPropagation(); close(); };
       pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+      const sa = pop.querySelector("[data-spotadd]"), sd = pop.querySelector("[data-spotdel]");
+      if (sa) sa.onclick = (e) => { e.stopPropagation(); close(); ctx.onSpot("add", mark); };
+      if (sd) sd.onclick = (e) => { e.stopPropagation(); close(); ctx.onSpot("remove", mark); };
       const gh = pop.querySelector("[data-gohike]");
       if (gh) gh.onclick = (e) => { e.preventDefault(); go("hike", { id: gh.dataset.gohike }); };
       pop.querySelectorAll(".pp-th").forEach(async (el) => {
@@ -272,6 +323,105 @@
         el.onclick = () => openViewer(photos, photos.indexOf(p));
       });
     };
+  }
+
+  function spotLegend(h) {
+    const m = h.marks || [];
+    if (!m.length) return "";
+    const w = m.filter((k) => !Parts.isAdded(k)).length, a = m.length - w;
+    const dot = (c) => `<i class="spot-dot" style="background:${c}"></i>`;
+    return `<div class="small muted spot-legend">${w ? `${dot(Parts.SPOT_COLORS.watch)}${w} marked on the watch` : ""}${w && a ? " &nbsp; " : ""}${a ? `${dot(Parts.SPOT_COLORS.added)}${a} added` : ""} · tap a pin to see its photos</div>`;
+  }
+
+  // ---- Share a hike's photos (Messages, email, Google Drive / Photos… via Android's share sheet)
+  async function sharePhotos(h, photos) {
+    if (!photos.length) return toast("No photos on this hike yet");
+    const sorted = [...photos].sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+    const picked = await pickPhotos(`Share photos · ${Parts.title(h, trailById)}`, sorted);
+    if (!picked || !picked.length) return;
+    const size = await choose(`Share ${picked.length} photo${picked.length > 1 ? "s" : ""}`, [
+      { label: "Full quality", sub: "Best for Google Drive, Google Photos or email", value: "full" },
+      { label: "Smaller (about 1600 px)", sub: "Quicker to send by text", value: "small" },
+    ]);
+    if (!size) return;
+    const caption = photoCaption(h, picked.length);
+    const safe = (Parts.title(h, trailById) || "Hike").replace(/[^A-Za-z0-9 ._-]/g, "").trim().replace(/ +/g, "_").slice(0, 60) || "Hike";
+    const day = new Date(h.startedAt).toISOString().slice(0, 10);
+    if (!window.Android || !Android.shareBegin) {
+      // browser preview: the Web Share API, if there is one
+      const files = [];
+      for (let i = 0; i < picked.length; i++) { const b = await photoBlobForShare(picked[i], size); if (b) files.push(new File([b], `${safe}_${day}_${String(i + 1).padStart(2, "0")}.jpg`, { type: b.type || "image/jpeg" })); }
+      if (navigator.canShare && navigator.canShare({ files })) return navigator.share({ files, text: caption, title: caption }).catch(() => {});
+      return toast("Sharing photos needs the TrailKeeper app");
+    }
+    Android.shareBegin();
+    let n = 0, missing = 0;
+    for (let i = 0; i < picked.length; i++) {
+      toast(`Getting photo ${i + 1} of ${picked.length} ready…`, 60000);
+      const b = await photoBlobForShare(picked[i], size);
+      if (!b) { missing++; continue; }
+      const ext = /png/.test(b.type) ? "png" : /heic|heif/.test(b.type) ? "heic" : "jpg";
+      const name = `${safe}_${day}_${String(++n).padStart(2, "0")}.${ext}`;
+      const b64 = await blobToBase64(b);
+      const CH = 512 * 1024;
+      for (let k = 0; k < b64.length; k += CH) Android.shareChunk(name, b64.slice(k, k + CH), k === 0);
+      Android.shareAdd(name, b.type || "image/jpeg");
+    }
+    if (!n) return toast("Those photos aren't on this phone or the server right now");
+    toast(missing ? `${missing} photo${missing > 1 ? "s" : ""} couldn't be loaded` : "Opening share…", 2500);
+    Android.shareSend(caption, caption);
+  }
+
+  function photoCaption(h, n) {
+    const d = new Date(h.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    return `${Parts.title(h, trailById)} · ${d} · ${fmt.dist(h.distanceM)}${h.gainM ? ` · ${fmt.elev(h.gainM)} gain` : ""} (${n} photo${n > 1 ? "s" : ""}, shared from TrailKeeper)`;
+  }
+
+  // Full-quality original if this phone has it, else the server's copy, else the preview;
+  // "small" scales down to ~1600 px on the long side.
+  async function photoBlobForShare(p, size) {
+    let b = p.hasOriginal ? await DB.blobGet(p.id + ":o") : null;
+    if (!b && p.uploaded) {
+      try { const base = await Sync.serverUrl(); if (base) { const r = await fetch(`${base}/api/photos/${p.id}/file`); if (r.ok) b = await r.blob(); } } catch (e) { /* offline */ }
+    }
+    if (!b) b = await DB.blobGet(p.id + ":p");
+    if (!b) return null;
+    if (size === "small") { const t = await makeThumb(b, 1600); if (t && t.blob) b = t.blob; }
+    return b;
+  }
+
+  function blobToBase64(b) {
+    return new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = bad; r.readAsDataURL(b); });
+  }
+
+  // Grid of photos, all ticked; returns the ones still ticked (or null if cancelled)
+  function pickPhotos(title, list) {
+    const sel = new Set(list.map((p) => p.id));
+    return sheet(`<div class="pick-head"><b>${esc(title)}</b><a href="#" class="small" id="pkAll">Select none</a></div>
+      <div class="pick-grid">${list.map((p, i) => `<div class="pick-th on" data-i="${i}"><span class="pick-ck">&#10003;</span><span class="pick-t">${p.takenAt ? fmt.time(p.takenAt) : ""}</span></div>`).join("")}</div>
+      <div class="btn-row"><button class="btn secondary" id="pkNo">Cancel</button><button class="btn" id="pkGo">Share ${list.length}</button></div>`,
+    (m, close) => {
+      const upd = () => {
+        $("#pkGo", m).textContent = sel.size ? `Share ${sel.size}` : "Pick some photos";
+        $("#pkGo", m).disabled = !sel.size;
+        $("#pkAll", m).textContent = sel.size === list.length ? "Select none" : "Select all";
+      };
+      $$(".pick-th", m).forEach(async (el) => {
+        const p = list[+el.dataset.i];
+        el.onclick = () => { if (sel.has(p.id)) sel.delete(p.id); else sel.add(p.id); el.classList.toggle("on", sel.has(p.id)); upd(); };
+        const src = await photoSrc(p, "t");
+        if (src) el.style.backgroundImage = `url("${src}")`;
+      });
+      $("#pkAll", m).onclick = (e) => {
+        e.preventDefault();
+        const all = sel.size !== list.length;
+        sel.clear(); if (all) list.forEach((p) => sel.add(p.id));
+        $$(".pick-th", m).forEach((el) => el.classList.toggle("on", all));
+        upd();
+      };
+      $("#pkNo", m).onclick = () => close(null);
+      $("#pkGo", m).onclick = () => close(list.filter((p) => sel.has(p.id)));
+    });
   }
 
   function photoGrid(photos) {
@@ -298,7 +448,7 @@
     viewerEl = document.createElement("div");
     viewerEl.className = "viewer";
     viewerEl.innerHTML = `
-      <div class="top"><div><b>${esc(trail?.name || "Unsorted")}</b><br><span class="small">${fmt.date(p.takenAt)} ${fmt.time(p.takenAt)}${hike ? ` · ${esc(Parts.title(hike, trailById))}` : ""}${hike && Parts.markFor(hike, p.takenAt) ? ` · &#128205; photo spot ${fmt.time(Parts.markFor(hike, p.takenAt)[0])}` : ""}</span></div>
+      <div class="top"><div><b>${esc(trail?.name || "Unsorted")}</b><br><span class="small">${fmt.date(p.takenAt)} ${fmt.time(p.takenAt)}${hike ? ` · ${esc(Parts.title(hike, trailById))}` : ""}${hike && Parts.spotOf(hike, p) ? ` · &#128205; photo spot ${fmt.time(Parts.spotOf(hike, p)[0])}` : ""}</span></div>
         <button class="icon-btn" id="vclose">&#10005;</button></div>
       <div class="img" id="vimg"></div>
       <div class="bar">
@@ -328,7 +478,7 @@
       for (const t of S.trails) opts.push({ label: t.name, sub: "Trail (no specific hike)", value: { trailId: t.id, hikeId: null } });
       const v = await choose("Move photo to…", opts);
       if (!v) return;
-      Object.assign(p, v);
+      Object.assign(p, v, { manual: true });
       await DB.save("photos", p);
       await loadAll();
       closeViewer();
@@ -1780,10 +1930,15 @@
         ${h.trimmed ? `<div class="small muted" style="margin-top:6px">&#9986; Trimmed · original kept, you can restore it from Trim</div>` : ""}
       </div>
       ${parts ? `<div class="card"><b>Trails on this hike</b>${parts.map((p, k) => `<div class="part-row"><i style="background:${Parts.COLORS[k % Parts.COLORS.length]}"></i><span class="grow">${p.trailId && trailById(p.trailId) ? `<a href="#" data-opentrail="${p.trailId}">${esc(trailById(p.trailId).name)}</a>` : esc(p.name || "Unnamed part")}</span><span class="small muted">${fmt.dist(pst[k].distanceM)}</span></div>`).join("")}</div>` : ""}
+      ${spotLegend(h)}
       <div class="btn-row">
         <button class="btn" id="addPhotos">Add photos from this hike</button>
-        <button class="btn secondary" id="trimHike" style="flex:0 0 auto">&#9986; Trim</button>
-        <button class="btn secondary" id="shareHike" style="flex:0 0 auto">&#10150; Share</button>
+        <button class="btn secondary" id="addSpot" style="flex:0 0 auto">&#128205; Add spot</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn secondary" id="trimHike">&#9986; Trim</button>
+        <button class="btn secondary" id="shareHike">&#10150; Share hike</button>
+        ${photos.length ? `<button class="btn secondary" id="sharePhotos">&#128247; Share photos</button>` : ""}
       </div>
       <h2>Photos</h2>
       ${photoGrid(photos)}
@@ -1810,14 +1965,55 @@
       });
     } else for (const seg of Trim.segments(h)) if (seg.length > 1) map.lines.push({ points: seg, color: "#1971c2", width: 5 });
     map.markers = photos.filter((p) => p.lat != null).map((p) => ({ type: "photo", lat: p.lat, lon: p.lon, pid: p.id }));
-    for (const mk of h.marks || []) map.markers.push({ lat: mk[1], lon: mk[2], color: "#f59f00", mark: mk });
-    photoTaps(map, $("#map"), photos, { hike: h });
+    for (const mk of h.marks || []) map.markers.push({ lat: mk[1], lon: mk[2], color: Parts.spotColor(mk), mark: mk });
+    const onSpot = async (what, mk) => {
+      if (what === "remove") {
+        if (!(await confirmBox(`Remove the photo spot at ${fmt.time(mk[0])}? Its photos stay on the hike.`, "Remove"))) return;
+        Parts.removeSpot(h, mk);
+        for (const p of photos) if (p.spotT === mk[0]) { p.spotT = null; await DB.save("photos", p); }
+        await DB.save("hikes", h); await loadAll(); render(); Sync.run();
+      } else if (what === "add") {
+        const files = await pickFiles({ accept: "image/*", multiple: true });
+        if (files.length) { await importPhotos(files, { hikeId: h.id, trailId: Parts.trailAt(h, mk[0]) || h.trailId, spotT: mk[0] }); render(); }
+      }
+    };
+    photoTaps(map, $("#map"), photos, { hike: h, onSpot });
     if (h.track?.length) map.markers.push({ lat: h.track[0][0], lon: h.track[0][1], label: "S" });
     if (h.track?.length > 1) map.fit(h.track); else if (trail?.location) map.setView([trail.location.lat, trail.location.lon], 14);
     map.draw();
     fillGrid(app, photos);
     $("#addPhotos").onclick = async () => importPhotos(await pickFiles({ accept: "image/*", multiple: true }), { hikeId: h.id, trailId: h.trailId }).then(render);
     $("#shareHike").onclick = () => shareFlow(hikeShare(h));
+    if ($("#sharePhotos")) $("#sharePhotos").onclick = () => sharePhotos(h, photos);
+    $("#addSpot").onclick = () => {
+      if (!h.track || h.track.length < 2) return toast("This hike has no track to put a spot on");
+      const banner = document.createElement("div");
+      banner.className = "map-banner";
+      banner.innerHTML = `Tap the track where the photo spot goes <button class="btn small secondary">Cancel</button>`;
+      $("#map").appendChild(banner);
+      const keep = map.onTap;
+      const done = () => { banner.remove(); map.onTap = keep; };
+      banner.querySelector("button").onclick = (e) => { e.stopPropagation(); done(); };
+      banner.addEventListener("pointerdown", (e) => e.stopPropagation());
+      map.onTap = async (ll) => {
+        // within ~30 px of the track, whatever the zoom
+        const [ax, ay] = map.project(ll[0], ll[1]);
+        const off = map.unproject(ax + 30, ay);
+        const maxM = Math.max(15, Geo.dist(ll, off));
+        const near = Parts.nearestTrackPoint(h, ll, maxM);
+        if (!near) return toast("Tap on the hike's track");
+        done();
+        const mk = Parts.addSpot(h, near.pt);
+        if (!mk) return toast("There's already a photo spot there");
+        await DB.save("hikes", h); await loadAll(); Sync.run();
+        render();
+        const v = await choose(`Photo spot added at ${fmt.time(mk[0])}`, [
+          { label: "Add photos to it", sub: "Pick them from your phone; they're pinned to this spot", value: "add" },
+          { label: "Done", value: "done" },
+        ]);
+        if (v === "add") onSpot("add", mk);
+      };
+    };
     $("#trimHike").onclick = () => {
       if (!h.track || h.track.length < 3) return toast("This hike has no track to trim");
       go("trim", { id: h.id });
@@ -2162,10 +2358,11 @@
     ME.name = await DB.kvGet("raterName", "Me");
     await Here.init();
     await loadAll();
+    const relinked = await relinkUnsorted();
     await Rec.load();
     $("#back").onclick = () => back();
     $$("#tabs button").forEach((b) => (b.onclick = () => go(b.dataset.tab, {}, { root: true })));
-    $("#syncBtn").onclick = async () => { await Sync.run({ manual: true }); await loadAll(); render(); };
+    $("#syncBtn").onclick = async () => { await Sync.run({ manual: true }); await loadAll(); if (await relinkUnsorted()) Sync.run(); render(); };
     Sync.onStatus((s) => {
       const pill = $("#syncBtn");
       pill.dataset.state = s.state;
@@ -2173,6 +2370,7 @@
       pill.title = s.text;
     });
     go(Rec.active ? "record" : "trails", {}, { root: true });
+    if (relinked) { toast(`Sorted ${relinked} photo${relinked > 1 ? "s" : ""} onto the hike they were taken on`, 4000); Sync.run(); }
     Watch.start();
     handleShare();
     const autoSync = async () => {
@@ -2180,6 +2378,7 @@
       await Sync.run();
       if (Sync.status.changed) {
         await loadAll();
+        if (await relinkUnsorted()) Sync.run();
         const v = stack[stack.length - 1]?.view;
         if (v !== "add" && !$("#modal").innerHTML) render();
       }

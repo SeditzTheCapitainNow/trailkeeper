@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added
+- Share a hike's photos from the phone (pick which, full quality or smaller, with a caption) through Android's share sheet: Messages, Gmail, Google Drive, Google Photos and more.
+- Download a hike's photos as a ZIP from the server web page; new endpoint `GET /api/hikes/<id>/photos.zip`.
+- Photo spots added after a hike: automatically from photos with GPS (unless the watch marked a spot within 5 minutes), or by tapping the track (phone and web). Added spots are blue; watch spots stay gold. Add photos to a spot, or remove an added spot, from its pop-up.
+
 ## [0.1.0] - 2026-12-20
 
 First public testing version.
@@ -15,7 +20,7 @@ First public testing version.
 - Favorites, star ratings and difficulty; ratings travel with shared trails and are combined.
 - Offline USGS topo and satellite maps; hike recording with an off-trail warning.
 - Hikes tab with history and totals; trimming with automatic drive detection; hikes that cover several trails, named "Last via First", with *Save as new trail*.
-- Photos matched to hikes, trail parts and watch photo spots by time; tap photo markers on maps.
+- Photos matched to hikes, trail parts and watch photo spots by time; tap photo markers on maps. Photos added before their hike reached the phone (e.g. during a watch hike) are sorted automatically at app start and after each sync.
 - Sharing as GPX or text; light, dark and auto themes; custom color themes.
 - Sync with the home server.
 
@@ -24,7 +29,7 @@ First public testing version.
 - Start hikes on the watch; saves to Garmin Connect and TrailKeeper.
 - Trail list sorted by distance; map (epix) or drawn track (Instinct); clock and stats screens; photo spots; off-trail buzz.
 - Reliable transfer to the phone, with retries and progress; the watch keeps hikes until the phone confirms.
-- Instinct 2: the round window shows the distance left on the trail.
+- Instinct 2: the round window shows your heart rate; distance left is on the track and clock screens.
 
 ### Home server
 - Flask + SQLite sync server in Docker (Synology Container Manager supported).

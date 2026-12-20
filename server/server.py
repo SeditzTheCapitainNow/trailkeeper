@@ -7,8 +7,11 @@ Photos are saved on disk organized by trail and hike date:
 
 Run:  python server.py          (env: TK_DATA_DIR, TK_PORT, TK_NAME)
 """
+import io
 import json
 import os
+import tempfile
+import zipfile
 import re
 import sqlite3
 import threading
@@ -312,6 +315,56 @@ def _photo_path(pid):
 @app.get("/api/photos/<pid>/file")
 def get_photo(pid):
     return send_file(_photo_path(pid), max_age=86400)
+
+
+def _hike_title(db, hike):
+    """What to call a hike: its own name for multi-trail or renamed hikes, else its trail's name."""
+    if (hike.get("parts") and len(hike["parts"]) > 1) or hike.get("nameCustom"):
+        return hike.get("name") or "Hike"
+    if hike.get("trailId"):
+        row = db.execute("SELECT data FROM trails WHERE id=?", (hike["trailId"],)).fetchone()
+        if row:
+            return json.loads(row["data"]).get("name") or hike.get("name") or "Hike"
+    return hike.get("name") or "Hike"
+
+
+@app.get("/api/hikes/<hid>/photos.zip")
+def hike_photos_zip(hid):
+    """All (or the chosen ?ids=a,b,c) photos of a hike as one ZIP, oldest first, with a caption file."""
+    db = get_db()
+    row = db.execute("SELECT data FROM hikes WHERE id=?", (hid,)).fetchone()
+    if not row:
+        abort(404)
+    hike = json.loads(row["data"])
+    want = set(filter(None, (request.args.get("ids") or "").split(","))) or None
+    photos = []
+    for r in db.execute("SELECT data FROM photos").fetchall():
+        p = json.loads(r["data"])
+        if p.get("hikeId") == hid and not p.get("deleted") and (want is None or p.get("id") in want):
+            photos.append(p)
+    photos.sort(key=lambda p: p.get("takenAt") or 0)
+    title = _hike_title(db, hike)
+    day = datetime.fromtimestamp((hike.get("startedAt") or 0) / 1000).strftime("%Y-%m-%d")
+    safe = re.sub(r"[^A-Za-z0-9 ._-]", "", title).strip().replace(" ", "_")[:60] or "Hike"
+    miles = (hike.get("distanceM") or 0) / 1609.344
+    caption = f"{title} · {datetime.fromtimestamp((hike.get('startedAt') or 0) / 1000).strftime('%b %d, %Y')} · {miles:.1f} mi ({miles * 1.609344:.1f} km)"
+    out = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+    n = 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:   # photos are already compressed
+        for p in photos:
+            prow = db.execute("SELECT path FROM photo_files WHERE id=?", (p["id"],)).fetchone()
+            if not prow or not os.path.exists(prow["path"]):
+                continue
+            n += 1
+            ext = os.path.splitext(prow["path"])[1] or ".jpg"
+            stamp = datetime.fromtimestamp((p.get("takenAt") or 0) / 1000).strftime("%H%M%S")
+            z.write(prow["path"], f"{safe}_{day}_{n:02d}_{stamp}{ext}")
+        z.writestr("caption.txt", caption + f"\n{n} photo{'s' if n != 1 else ''} · shared from TrailKeeper\n")
+        z.comment = caption.encode("utf-8")[:60000]
+    if n == 0:
+        abort(404, "No photos of this hike are on the server yet")
+    out.seek(0)
+    return send_file(out, mimetype="application/zip", as_attachment=True, download_name=f"{safe}_{day}_photos.zip")
 
 
 @app.get("/api/photos/<pid>/thumb")

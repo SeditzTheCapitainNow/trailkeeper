@@ -378,6 +378,63 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // ---- Sharing several photos: the page streams each one in base64 chunks, then asks
+        // for the share sheet (Messages, Gmail, Google Drive, Google Photos, Nearby Share…).
+        private val shareDir get() = File(cacheDir, "shared/photos")
+        private val sharePending = mutableListOf<Pair<File, String>>()
+
+        @JavascriptInterface
+        fun shareBegin() {
+            synchronized(sharePending) {
+                sharePending.clear()
+                shareDir.deleteRecursively()
+                shareDir.mkdirs()
+            }
+        }
+
+        private fun shareTarget(name: String): File =
+            File(shareDir, name.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifEmpty { "photo.jpg" })
+
+        @JavascriptInterface
+        fun shareChunk(name: String, base64: String, first: Boolean) {
+            try {
+                val f = shareTarget(name)
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                java.io.FileOutputStream(f, !first).use { it.write(bytes) }
+            } catch (e: Exception) {
+                Log.e(TAG, "share chunk failed", e)
+            }
+        }
+
+        @JavascriptInterface
+        fun shareAdd(name: String, mime: String) {
+            val f = shareTarget(name)
+            if (f.exists() && f.length() > 0) synchronized(sharePending) { sharePending.add(f to mime.ifEmpty { "image/jpeg" }) }
+        }
+
+        @JavascriptInterface
+        fun shareSend(text: String, subject: String) {
+            try {
+                val items = synchronized(sharePending) { sharePending.toList() }
+                if (items.isEmpty()) return
+                val uris = ArrayList<Uri>(items.map { FileProvider.getUriForFile(this@MainActivity, "$packageName.files", it.first) })
+                val mimes = items.map { it.second }.distinct()
+                val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = if (mimes.size == 1) mimes[0] else "image/*"
+                    if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    val clip = ClipData.newRawUri(items[0].first.name, uris[0])
+                    for (k in 1 until uris.size) clip.addItem(ClipData.Item(uris[k]))
+                    clipData = clip
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread { startActivity(Intent.createChooser(send, "Share ${uris.size} photo${if (uris.size == 1) "" else "s"}")) }
+            } catch (e: Exception) {
+                Log.e(TAG, "photo share failed", e)
+            }
+        }
+
         @JavascriptInterface
         fun copyText(label: String, text: String): Boolean = try {
             val cm = getSystemService(ClipboardManager::class.java)

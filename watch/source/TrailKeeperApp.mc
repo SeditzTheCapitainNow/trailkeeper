@@ -2,6 +2,7 @@
 using Toybox.Application;
 using Toybox.Communications;
 using Toybox.Position;
+using Toybox.Sensor;
 using Toybox.WatchUi;
 
 class TrailKeeperApp extends Application.AppBase {
@@ -15,6 +16,8 @@ class TrailKeeperApp extends Application.AppBase {
     function onStart(state) {
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
         startGps();
+        // heart rate before a hike starts (the Instinct shows it in its round window)
+        try { Sensor.setEnabledSensors([Sensor.SENSOR_HEARTRATE]); } catch (ex) { }
         hike.link.sendHello();
     }
 

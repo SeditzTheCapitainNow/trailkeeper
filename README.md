@@ -56,7 +56,7 @@
 - Start hikes from the watch. It records a normal *Hike* activity in Garmin Connect **and** sends the track to TrailKeeper.
 - Lists trails sent from the phone, sorted by distance from you. You can follow a trail on the map (epix) or as a drawn track (Instinct), with an off-trail buzz.
 - Screens: map/track, clock (time, heart rate, distance, climb, hike time) and stats. Press **BACK** to mark photo spots.
-- **Instinct 2:** the round window in the top-right corner shows the distance left on the trail.
+- **Instinct 2:** the round window in the top-right corner shows your heart rate.
 
 **Home server** (Docker, e.g. on a Synology NAS)
 - Keeps your trails, hikes and photos. Photos are filed as `TrailKeeper/<Trail>/<Date>/…`, so they show up in Synology Photos.
@@ -210,7 +210,7 @@ Both files are ignored by git, so **never commit them**. Without them, builds fa
 | Watch | Build file | First screen |
 |---|---|---|
 | epix Pro (Gen 2) 42 mm / 47 mm / 51 mm | `TrailKeeper-epix2pro42mm.prg` / `…47mm.prg` / `…51mm.prg` | Topo map of the trail |
-| Instinct 2 / 2 Solar / 2 Dual Power / dēzl Edition | `TrailKeeper-instinct2.prg` | Drawn track; round window shows distance left |
+| Instinct 2 / 2 Solar / 2 Dual Power / dēzl Edition | `TrailKeeper-instinct2.prg` | Drawn track; round window shows heart rate |
 | Instinct 2S / 2S Solar | `TrailKeeper-instinct2s.prg` | same |
 | Instinct 2X Solar | `TrailKeeper-instinct2x.prg` | same |
 
@@ -290,15 +290,19 @@ On a hike's page:
 | **Change trail / Assign to trail** | Pick the trail this hike was on. Options are sorted by how close each trailhead is to where you started. |
 | **Covers several trails…** | Split the hike into parts: drag the marker to where you switched trails, tap **Start a new part here**, and pick a saved trail or type a name (e.g. *Witches Trail*) for each part. The hike is named *"Last via First"*, for example *"Lake Hodges Overlook via Del Dios Highland Preserve"*. You can edit the name. The hike then shows up on **each** trail's page, and photos move to the part they were taken on. |
 | **Save as new trail** | For a hike that covers several trails: turns its track into a new saved trail you can hike again or send to the watch. |
-| **Share** | Send a GPX attachment, or copy a summary with a Google Maps link to the start. |
+| **Share hike** | Send a GPX attachment, or copy a summary with a Google Maps link to the start. |
+| **📷 Share photos** | Send the hike's photos to your group. All photos start ticked; untick any you don't want. Choose **Full quality** (for Google Drive, Google Photos or email) or **Smaller** (about 1600 px, quicker by text). Android's share sheet then opens: pick Messages, Gmail, Drive, a Google Photos shared album, Quick Share and so on. A caption with the trail, date and distance goes with the photos. |
 | **Add photos from this hike** | Pick photos from your gallery. They're matched to the hike by the time they were taken. |
+| **📍 Add spot** | Tap the hike's track to add a photo spot there (it takes the time you passed that point), then optionally pick photos to pin to it. |
 
 #### Photos
 
 - Photos are matched to a hike by **when they were taken** (within 30 minutes of the hike), and to the trail **part** you were on at that time.
 - A photo taken within **5 minutes** of a watch **photo spot** is linked to that spot. If the photo has no GPS position, it's placed there.
-- Photos added before the hike reaches the phone are attached automatically when it arrives.
-- **Tap a photo marker on any map** (or a gold photo-spot pin) to see the photos there; tap one to open it. The pop-up links to the hike and photo spot.
+- A photo **with its own GPS position** and no watch spot within 5 minutes gets a new photo spot where it was taken.
+- Photo spots marked on the watch are **gold** pins; spots added afterwards (from a photo's GPS or with **📍 Add spot**) are **blue**. Tap a pin for **+ Add photos here**; blue spots also have **Remove spot** (a removed spot isn't re-created).
+- Photos added before the hike reaches the phone (for example, during a watch hike) are sorted automatically: when the hike arrives, when the app starts, and after each sync. A photo you move to *Unsorted* yourself stays there.
+- **Tap a photo marker on any map** (or a photo-spot pin) to see the photos there; tap one to open it. The pop-up links to the hike and photo spot.
 - Photos stay on the phone until they're safely on your server. By default, the full-size copy inside the app is then removed to save space. Your phone's gallery is never touched.
 
 #### Settings
@@ -322,7 +326,7 @@ On a hike's page:
 - **Off trail:** more than about 60 m from the saved path, the watch vibrates and shows **OFF TRAIL**.
 - **Clock screen:** current time in the middle, with heart rate, distance, total climb and hike time around it.
 - **After saving**, the watch shows *"Sending to phone… N left – keep app open"* until the phone confirms it has the whole hike, then *"Sent to TrailKeeper"*. If the phone isn't reachable, the hike waits on the watch and sends the next time both apps are open. The trail list then shows **Send hikes to phone** as a manual retry.
-- **Instinct 2 family:** the round window in the top-right corner shows **LEFT**, the distance left on the trail. Without a saved trail it shows **DIST**, the distance hiked. The first screen draws the trail as a dashed line, your track as a thick line, and an arrow for you, north up.
+- **Instinct 2 family:** the round window in the top-right corner shows your **heart rate**. Distance left on the trail is shown under the drawn track and at the top of the clock screen. The first screen draws the trail as a dashed line, your track as a thick line, and an arrow for you, north up.
 - The phone sends the watch the trails **nearest to you**: 12 for the epix, 8 with simpler paths for the Instinct. It sends them whenever the TrailKeeper app opens or you've moved a few miles.
 
 ### Server web page
@@ -330,10 +334,10 @@ On a hike's page:
 Open `http://<server>:8787` in a browser on your home network.
 
 - **Trails:** a searchable list and map. Click a trail for its details, its hikes and photos.
-- **Hikes:** history with totals, a year filter and month groups. Click a hike for its map, photos and parts. **✂ Trim hike**, **Covers several trails… / Edit trails** and **Save as new trail** work the same as on the phone.
+- **Hikes:** history with totals, a year filter and month groups. Click a hike for its map, photos and parts. **✂ Trim hike**, **Covers several trails… / Edit trails** and **Save as new trail** work the same as on the phone. **📍 Add photo spot** adds a blue spot on the track (add its photos from the phone). **⬇ Download photos (ZIP)** gets the hike's full-quality photos (all ticked, untick any you don't want) in one .zip with a caption, ready to attach to an email or drop into Google Drive.
 - **Photos:** a gallery grouped by trail, with a full-size viewer.
 - **Map tools:** **Find more trails here** (drag a box over an area, up to about 0.8° across, to import its trails from OpenStreetMap; new ones are highlighted in blue), **Hikes** (show all hike tracks), **Satellite/Topo**, **All** (zoom to every trail).
-- **Photo pop-ups:** click a photo marker or gold photo-spot pin on the map.
+- **Photo pop-ups:** click a photo marker or a photo-spot pin (gold from the watch, blue added) on the map.
 - **◐ Display:** light, dark or auto mode and color themes for this browser.
 
 ---
@@ -411,6 +415,7 @@ All JSON. No authentication, so keep it on your LAN.
 | `POST /api/sync/push` | Upload changed trails, hikes and photo records (`{trails, hikes, photos}`); last change wins by `updatedAt` |
 | `GET /api/sync/pull?since=<srv_ts>` | Download records changed since a point in time |
 | `POST /api/photos/<id>/file`, `GET /api/photos/<id>/file`, `GET /api/photos/<id>/thumb` | Upload and download photo files and thumbnails |
+| `GET /api/hikes/<id>/photos.zip[?ids=a,b]` | A hike's photos (all, or the listed ids) as one ZIP, oldest first, with `caption.txt` |
 | `POST /api/resolve-link` | Expand a short AllTrails share link (reads the redirect only) |
 | `POST /api/import/osm`, `GET /api/import/status` | Start a trail import (preset regions or `areas: [{bbox:[s,w,n,e]}]`) and check its progress |
 | `GET /api/export/<trails\|hikes\|photos>.json` | Export everything |

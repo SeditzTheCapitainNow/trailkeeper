@@ -110,7 +110,7 @@
         });
       } else for (const seg of Trim.segments(h)) if (seg.length > 1) lines.push({ points: seg, color: "#1971c2", width: 5 });
       for (const p of D.byHike[h.id] || []) if (p.lat != null) markers.push({ type: "photo", lat: p.lat, lon: p.lon, pid: p.id });
-      for (const m of h.marks || []) markers.push({ lat: m[1], lon: m[2], color: "#f59f00", mark: m });
+      for (const m of h.marks || []) markers.push({ lat: m[1], lon: m[2], color: Parts.spotColor(m), mark: m });
       if (h.track && h.track.length) markers.push({ lat: h.track[0][0], lon: h.track[0][1], label: "S" });
     }
     // trailhead pins, merged into numbered bubbles when crowded
@@ -140,8 +140,10 @@
     shown = markers;
   };
 
+  let spotMode = null; // set while adding a photo spot by hand: (ll) => void
   map.onTap = (ll) => {
     const [px, py] = map.project(ll[0], ll[1]);
+    if (spotMode) return spotMode(ll);
     if (photoTap(px, py)) return;
     closePhotoPop();
     let best = null, bestD = 28;
@@ -174,15 +176,15 @@
     let list, title, hike = null, mark = null;
     if (best.mark) {
       hike = ctxHike; mark = best.mark;
-      list = (D.byHike[hike.id] || []).filter((p) => p.takenAt && Parts.markFor(hike, p.takenAt) === mark);
-      title = `Photo spot · ${fmt.time(mark[0])}`;
+      list = (D.byHike[hike.id] || []).filter((p) => Parts.spotOf(hike, p) === mark);
+      title = `${Parts.isAdded(mark) ? "Added photo spot" : "Photo spot"} · ${fmt.time(mark[0])}`;
     } else {
       const pool = ctxHike ? D.byHike[ctxHike.id] || [] : focus && focus.trail ? D.byTrail[focus.trail.id] || [] : D.photos;
       const [bx, by] = map.project(best.lat, best.lon);
       list = pool.filter((p) => p.lat != null && Math.hypot(map.project(p.lat, p.lon)[0] - bx, map.project(p.lat, p.lon)[1] - by) < 16);
       const p0 = list[0];
       hike = p0 ? hikeOf(p0) : null;
-      mark = p0 && hike ? Parts.markFor(hike, p0.takenAt) : null;
+      mark = p0 && hike ? Parts.spotOf(hike, p0) : null;
       title = p0 && p0.takenAt ? `${fmt.date(p0.takenAt)} · ${fmt.time(p0.takenAt)}` : "Photo";
     }
     list.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
@@ -193,10 +195,19 @@
     pop.className = "photo-pop";
     pop.innerHTML = `<div class="pp-head"><b>${esc(title)}</b>${list.length > 1 ? `<span class="small muted">${list.length} photos</span>` : ""}<button class="pp-x" aria-label="Close">&#10005;</button></div>
       ${list.length ? `<div class="pp-strip">${list.map((p, i) => `<div class="pp-th" data-i="${i}" style="background-image:url('${thumb(p)}')"><span>${p.takenAt ? fmt.time(p.takenAt) : ""}</span></div>`).join("")}</div>`
-        : `<div class="small muted">Marked on the watch. No photo on the server taken within 5 minutes of ${fmt.time(mark[0])}.</div>`}
-      ${links.length ? `<div class="pp-links small">${links.join("")}</div>` : ""}`;
+        : `<div class="small muted">${Parts.isAdded(mark) ? "Added by you. No photos on it on the server yet (add them from the phone)." : `Marked on the watch. No photo on the server taken within 5 minutes of ${fmt.time(mark[0])}.`}</div>`}
+      ${links.length ? `<div class="pp-links small">${links.join("")}</div>` : ""}
+      ${best.mark && Parts.isAdded(mark) ? `<div class="pp-acts"><button class="btn small secondary" data-spotdel>Remove spot</button></div>` : ""}`;
     $("#mapwrap").appendChild(pop);
     pop.querySelector(".pp-x").onclick = closePhotoPop;
+    const sd = pop.querySelector("[data-spotdel]");
+    if (sd) sd.onclick = () => {
+      closePhotoPop();
+      if (!confirm(`Remove the photo spot at ${fmt.time(mark[0])}? Its photos stay on the hike.`)) return;
+      const h2 = { ...hike, marks: [...(hike.marks || [])] };
+      Parts.removeSpot(h2, mark);
+      saveHike(hike, { marks: h2.marks, spotsRemoved: h2.spotsRemoved }, "Photo spot removed");
+    };
     pop.addEventListener("pointerdown", (e) => e.stopPropagation());
     $$(".pp-th", pop).forEach((el) => (el.onclick = () => openLightbox(list, +el.dataset.i)));
     return true;
@@ -302,7 +313,7 @@
       <div class="img" style="background-image:url('${thumb(p, "large")}')"></div>
       <button class="nav prev" ${i === 0 ? "hidden" : ""}>&#8249;</button><button class="nav next" ${i >= list.length - 1 ? "hidden" : ""}>&#8250;</button>
       <div class="bar"><div class="grow"><b>${esc(t ? t.name : "Unsorted")}</b> · ${fmt.date(p.takenAt)} ${fmt.time(p.takenAt)}
-        ${hike ? ` · <a href="#/hike/${hike.id}" style="color:#9ad">${esc(Parts.title(hike, trailById))}</a>` : ""}${hike && Parts.markFor(hike, p.takenAt) ? ` · &#128205; photo spot ${fmt.time(Parts.markFor(hike, p.takenAt)[0])}` : ""}</div>
+        ${hike ? ` · <a href="#/hike/${hike.id}" style="color:#9ad">${esc(Parts.title(hike, trailById))}</a>` : ""}${hike && Parts.spotOf(hike, p) ? ` · &#128205; photo spot ${fmt.time(Parts.spotOf(hike, p)[0])}` : ""}</div>
         <span class="muted">${i + 1} / ${list.length}</span>
         <a class="btn secondary" href="/api/photos/${p.id}/file" target="_blank">Full size</a>
         <button class="btn secondary" id="lbClose">Close</button></div>`;
@@ -313,6 +324,53 @@
   }
   function lbStep(d) { const n = lb.i + d; if (n >= 0 && n < lb.list.length) openLightbox(lb.list, n); }
   function closeLightbox() { $("#lightbox").hidden = true; }
+  function spotLegend(h) {
+    const m = h.marks || [];
+    if (!m.length) return "";
+    const w = m.filter((k) => !Parts.isAdded(k)).length, a = m.length - w;
+    const dot = (c) => `<i class="spot-dot" style="background:${c}"></i>`;
+    return `<div class="small muted spot-legend">${w ? `${dot(Parts.SPOT_COLORS.watch)}${w} photo spot${w > 1 ? "s" : ""} marked on the watch` : ""}${w && a ? " &nbsp; " : ""}${a ? `${dot(Parts.SPOT_COLORS.added)}${a} added` : ""}</div>`;
+  }
+
+  // Pick photos (all ticked) and download them as one ZIP, ready for email or Google Drive
+  function downloadPhotos(h, photos) {
+    const list = [...photos].sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+    const sel = new Set(list.map((p) => p.id));
+    const ov = $("#trimOverlay");
+    ov.hidden = false;
+    ov.innerHTML = `<div class="pick-panel card"><div class="pick-head"><b>Download photos · ${esc(Parts.title(h, trailById))}</b><a href="#" class="small" id="pkAll">Select none</a></div>
+      <div class="pick-grid">${list.map((p, i) => `<div class="pick-th on" data-i="${i}" style="background-image:url('${thumb(p)}')"><span class="pick-ck">&#10003;</span><span class="pick-t">${p.takenAt ? fmt.time(p.takenAt) : ""}</span></div>`).join("")}</div>
+      <div class="small muted" style="margin:8px 0">Full-quality originals in one .zip, with a caption.txt (trail, date, distance). Attach it to an email or drop it into Google Drive to share with your group.</div>
+      <div class="row" style="gap:6px;justify-content:flex-end"><button class="btn secondary" id="pkNo">Cancel</button><button class="btn" id="pkGo">Download ${list.length}</button></div></div>`;
+    const close = () => { ov.hidden = true; ov.innerHTML = ""; };
+    const upd = () => {
+      $("#pkGo").textContent = sel.size ? `Download ${sel.size}` : "Pick some photos";
+      $("#pkGo").disabled = !sel.size;
+      $("#pkAll").textContent = sel.size === list.length ? "Select none" : "Select all";
+    };
+    $$(".pick-th", ov).forEach((el) => {
+      const p = list[+el.dataset.i];
+      el.onclick = () => { if (sel.has(p.id)) sel.delete(p.id); else sel.add(p.id); el.classList.toggle("on", sel.has(p.id)); upd(); };
+    });
+    $("#pkAll").onclick = (e) => {
+      e.preventDefault();
+      const all = sel.size !== list.length;
+      sel.clear(); if (all) list.forEach((p) => sel.add(p.id));
+      $$(".pick-th", ov).forEach((el) => el.classList.toggle("on", all));
+      upd();
+    };
+    $("#pkNo").onclick = close;
+    $("#pkGo").onclick = () => {
+      const ids = sel.size === list.length ? "" : `?ids=${encodeURIComponent([...sel].join(","))}`;
+      const a = document.createElement("a");
+      a.href = `/api/hikes/${encodeURIComponent(h.id)}/photos.zip${ids}`;
+      a.download = "";
+      document.body.appendChild(a); a.click(); a.remove();
+      close();
+      toast("Downloading…");
+    };
+  }
+
   function photoGrid(list) {
     if (!list.length) return `<p class="muted small">No photos on the server yet.</p>`;
     return `<div class="grid">${list.map((p, i) => `<div class="ph" data-i="${i}" style="background-image:url('${thumb(p)}')"></div>`).join("")}</div>`;
@@ -452,13 +510,36 @@
         ${parts ? `<div class="parts">${parts.map((p, k) => `<div class="part-row"><i style="background:${Parts.COLORS[k % Parts.COLORS.length]}"></i><span class="grow">${p.trailId && trailById(p.trailId) ? `<a href="#/trail/${p.trailId}">${esc(trailById(p.trailId).name)}</a>` : esc(p.name || "Unnamed part")}</span><span class="small muted">${fmt.dist(pst[k].distanceM)}</span></div>`).join("")}</div>` : ""}
         <div class="row" style="margin:8px 0;flex-wrap:wrap;gap:6px">${t && !parts ? `<a href="#/trail/${t.id}" class="grow">Open trail →</a>` : `<span class="grow"></span>`}<button class="btn secondary" id="partsHike">${parts ? "Edit trails" : "Covers several trails…"}</button>${parts ? `<button class="btn secondary" id="asTrail">Save as new trail</button>` : ""}<button class="btn secondary" id="trimHike">&#9986; Trim hike</button></div>
         ${h.trimmed ? `<div class="small muted">&#9986; Trimmed · the original is kept; restore it from Trim hike</div>` : ""}
-        ${h.marks && h.marks.length ? `<div class="small muted">${h.marks.length} photo spot${h.marks.length > 1 ? "s" : ""} marked on the watch (gold pins)</div>` : ""}
+        ${spotLegend(h)}
+        <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><button class="btn secondary" id="addSpot">&#128205; Add photo spot</button>${photos.length ? `<button class="btn secondary" id="dlPhotos">&#11015; Download photos (ZIP)</button>` : ""}</div>
       </div>
       <h3>Photos (${photos.length})</h3>
       ${photoGrid(photos)}`;
     bindGrid(side, photos);
     $("#trimHike").onclick = () => openTrim(h);
     $("#partsHike").onclick = () => openParts(h);
+    if ($("#dlPhotos")) $("#dlPhotos").onclick = () => downloadPhotos(h, photos);
+    $("#addSpot").onclick = () => {
+      if (!h.track || h.track.length < 2) return toast("This hike has no track to put a spot on");
+      const banner = document.createElement("div");
+      banner.className = "map-banner";
+      banner.innerHTML = `Click the track where the photo spot goes <button class="btn small secondary">Cancel</button>`;
+      $("#mapwrap").appendChild(banner);
+      const done = () => { banner.remove(); spotMode = null; };
+      banner.querySelector("button").onclick = (e) => { e.stopPropagation(); done(); };
+      banner.addEventListener("pointerdown", (e) => e.stopPropagation());
+      spotMode = (ll) => {
+        const [ax, ay] = map.project(ll[0], ll[1]);
+        const maxM = Math.max(15, Geo.dist(ll, map.unproject(ax + 30, ay)));
+        const near = Parts.nearestTrackPoint(h, ll, maxM);
+        if (!near) return toast("Click on the hike's track");
+        done();
+        const h2 = { ...h, marks: [...(h.marks || [])] };
+        const mk = Parts.addSpot(h2, near.pt);
+        if (!mk) return toast("There's already a photo spot there");
+        saveHike(h, { marks: h2.marks }, `Photo spot added at ${fmt.time(mk[0])} · add its photos from the phone`);
+      };
+    };
     if ($("#asTrail")) $("#asTrail").onclick = () => saveAsTrail(h, parts);
     if ($("#trimDrive")) $("#trimDrive").onclick = () => openTrim(h);
     if ($("#notDrive")) $("#notDrive").onclick = () => saveHike(h, { driveDismissed: true }, "OK, it won't ask again");
