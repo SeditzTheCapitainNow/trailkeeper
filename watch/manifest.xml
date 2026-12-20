@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
-    <iq:application id="5c5d777fe3ca4697964cab6d028b5984" type="watch-app" name="@Strings.AppName" entry="TrailKeeperApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="3.4.0" version="1.0.0">
+    <iq:application id="5c5d777fe3ca4697964cab6d028b5984" type="watch-app" name="@Strings.AppName" entry="TrailKeeperApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="3.4.0" version="0.1.0">
         <iq:products>
             <iq:product id="epix2pro42mm"/>
             <iq:product id="epix2pro47mm"/>

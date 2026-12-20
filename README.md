@@ -31,7 +31,7 @@
 - [Troubleshooting](#troubleshooting)
 - [Building from source and development](#building-from-source-and-development)
 - [Server API](#server-api)
-- [Releases](#releases)
+- [Versions and releases](#versions-and-releases)
 - [Credits](#credits)
 - [License](#license)
 
@@ -415,7 +415,15 @@ All JSON. No authentication, so keep it on your LAN.
 | `POST /api/import/osm`, `GET /api/import/status` | Start a trail import (preset regions or `areas: [{bbox:[s,w,n,e]}]`) and check its progress |
 | `GET /api/export/<trails\|hikes\|photos>.json` | Export everything |
 
-## Releases
+## Versions and releases
+
+TrailKeeper uses [Semantic Versioning](https://semver.org/) and is still in **0.x**: it's in testing, and features and data formats may change between versions.
+
+- **0.MINOR.0** for new features or noticeable changes (0.1.0 → 0.2.0)
+- **0.x.PATCH** for bug fixes only (0.2.0 → 0.2.1)
+- **1.0.0** once it has proven dependable on real hikes
+
+What changed in each version is listed in [`CHANGELOG.md`](CHANGELOG.md). The version is set in `android/app/build.gradle.kts` (`versionName`, plus `versionCode` = major×10000 + minor×100 + patch) and in `watch/manifest.xml` (`version`).
 
 Releases are published by GitHub Actions. To make one:
 
@@ -440,7 +448,7 @@ TrailKeeper is free software, released under the **GNU General Public License v3
 
 ```
 TrailKeeper - self-hosted hiking app, Garmin watch app and home sync server
-Copyright (C) 2026 SeditzTheCapitainNow
+Copyright (C) 2026 TrailKeeper contributors
 
 This program is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation, either

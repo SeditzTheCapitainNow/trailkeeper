@@ -14,8 +14,8 @@ android {
         applicationId = "com.trailkeeper.app"
         minSdk = 26
         targetSdk = 34 // 34 keeps the classic status bar (35 forces edge-to-edge)
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 100 // major*10000 + minor*100 + patch
+        versionName = "0.1.0"
     }
 
     // Signing: your own keystore when it's present (android/app/trailkeeper.keystore plus
