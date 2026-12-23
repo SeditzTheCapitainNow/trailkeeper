@@ -17,6 +17,9 @@ import time
 import urllib.parse
 import urllib.request
 
+import gov_import
+import sources
+
 OVERPASS_URL = os.environ.get("TK_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 ELEVATION_URL = os.environ.get("TK_ELEVATION_URL", "https://api.open-meteo.com/v1/elevation")
 UA = "TrailKeeper/1.0 (personal self-hosted hiking app)"
@@ -418,19 +421,21 @@ def normalize_regions(regions):
     return out
 
 
-def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, include_curated=True):
+ALL_SOURCES = ("osm", "usfs", "nps")
+
+
+def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, include_curated=True, srcs=ALL_SOURCES):
     """db_connect(): returns a sqlite3 connection. Saves new trails; never overwrites
     existing ones (including ones the user deleted)."""
-    _set(running=True, stage="Starting", error=None, added=0, candidates=0, skipped_existing=0,
-         curated_matched=0, curated_missing=[], finished_at=None, added_ids=[],
+    _set(running=True, stage="Starting", error=None, added=0, candidates=0, skipped_existing=0, merged=0,
+         curated_matched=0, curated_missing=[], finished_at=None, added_ids=[], warnings=[],
          regions=[r["label"] for r in normalize_regions(regions)])
     try:
         db = db_connect()
         existing = {}
         for row in db.execute("SELECT id, data FROM trails").fetchall():
             existing[row[0]] = json.loads(row[1])
-        saved = [t for t in existing.values() if not t.get("deleted")]
-        known_urls = {t.get("sourceUrl") for t in existing.values() if t.get("sourceUrl")}
+        known_urls = {u for t in existing.values() for u in sources.links_of(t).values()}
         curated = load_curated() if include_curated else []
         seen_keys = set()
         added = 0
@@ -438,15 +443,28 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
 
         for region in normalize_regions(regions):
             rkey = region["key"]
-            _set(stage=f"Downloading {region['label']} from OpenStreetMap (can take a few minutes)")
-            elements = fetch_overpass(region["bbox"])
-            trailheads = [(e["lat"], e["lon"]) for e in elements if e.get("type") == "node" and "lat" in e]
-            rels = relation_candidates(elements)
-            groups = way_group_candidates(elements)
-            rel_ways = set().union(*[r["way_ids"] for r in rels]) if rels else set()
-            groups = [g for g in groups if len(g["way_ids"] & rel_ways) < 0.6 * len(g["way_ids"])]
-            cands = [c for c in rels + groups if in_bbox(c["line"][0], region["bbox"]) or in_bbox(c["line"][-1], region["bbox"])]
-            _set(candidates=status().get("candidates", 0) + len(cands))
+            cands, trailheads = [], []
+            if "osm" in srcs:
+                _set(stage=f"Downloading {region['label']} from OpenStreetMap (can take a few minutes)")
+                elements = fetch_overpass(region["bbox"])
+                trailheads = [(e["lat"], e["lon"]) for e in elements if e.get("type") == "node" and "lat" in e]
+                rels = relation_candidates(elements)
+                groups = way_group_candidates(elements)
+                rel_ways = set().union(*[r["way_ids"] for r in rels]) if rels else set()
+                groups = [g for g in groups if len(g["way_ids"] & rel_ways) < 0.6 * len(g["way_ids"])]
+                cands = [c for c in rels + groups if in_bbox(c["line"][0], region["bbox"]) or in_bbox(c["line"][-1], region["bbox"])]
+            # Forest Service and Park Service trails come after OpenStreetMap (they rank below it),
+            # so they mostly fill in trails OpenStreetMap doesn't have.
+            gov = []
+            for src in [x for x in ("usfs", "nps") if x in srcs]:
+                _set(stage=f"Downloading {region['label']} from the {gov_import.LABELS[src]}")
+                try:
+                    found = gov_import.FETCHERS[src](region["bbox"], component_line)
+                except Exception as ex:  # one source failing shouldn't stop the others
+                    _set(warnings=status()["warnings"] + [f"{gov_import.LABELS[src]}: {ex}"])
+                    continue
+                gov += [c for c in found if in_bbox(c["line"][0], region["bbox"]) or in_bbox(c["line"][-1], region["bbox"])]
+            _set(candidates=status().get("candidates", 0) + len(cands) + len(gov))
 
             # curated hikes for this region first (they get the familiar name)
             jobs = []
@@ -458,7 +476,7 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                     continue
                 jobs.append((c, hike))
             used = {c["key"] for c, _ in jobs}
-            for c in cands:
+            for c in cands + gov:
                 if c["key"] not in used:
                     jobs.append((c, None))
 
@@ -467,8 +485,10 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                 if c["key"] in seen_keys:
                     continue
                 seen_keys.add(c["key"])
-                tid = ("cur-" + re.sub(r"[^a-z0-9]+", "-", hike["name"].lower()).strip("-")) if hike else f"osm-{c['key']}"
-                if tid in existing or c["url"] in known_urls:
+                src = c.get("src", "osm")
+                tid = ("cur-" + re.sub(r"[^a-z0-9]+", "-", hike["name"].lower()).strip("-")) if hike else (
+                    f"osm-{c['key']}" if src == "osm" else c["key"])
+                if tid in existing or (c["url"] and c["url"] in known_urls):
                     _set(skipped_existing=status()["skipped_existing"] + 1)
                     continue
                 kind, one_way, hike_len = classify(c["line"], c["loop_hint"] or (hike or {}).get("type") == "loop")
@@ -490,29 +510,14 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                         up, down = down, up
                 gain = None if up is None else (up if kind == "loop" else up + down)
                 head = route[0]
-                # skip if it duplicates a trail already saved (similar name, and the new path
-                # passes near that trail's trailhead; works for loops that start anywhere)
                 name = hike["name"] if hike else c["name"]
-                stop = {"trail", "loop", "mt", "the", "to", "via", "and", "peak", "path"}
-                words = set(norm(name).split()) - stop
-                sample = route[:: max(1, len(route) // 60)] + [route[-1]]
-                dup = False
-                for t in saved:
-                    if not (set(norm(t.get("name")).split()) - stop) & words:
-                        continue
-                    loc = t.get("location") or ({"lat": t["route"][0][0], "lon": t["route"][0][1]} if t.get("route") else None)
-                    if loc and min(hav((loc["lat"], loc["lon"]), (p[0], p[1])) for p in sample) < 350:
-                        dup = True
-                        break
-                if dup:
-                    _set(skipped_existing=status()["skipped_existing"] + 1)
-                    continue
                 note = (
                     f"{'Loop' if kind == 'loop' else 'Out-and-back'} · "
                     + (f"published round trip {published} mi · " if published else "")
                     + f"mapped {'loop' if kind == 'loop' else 'one-way'} {one_way / MI:.1f} mi"
                     + (f" · {hike['note']}" if hike and hike.get("note") else "")
-                    + "\nTrail data © OpenStreetMap contributors (ODbL). Elevation: Copernicus DEM via Open-Meteo."
+                    + "\n" + (gov_import.ATTRIBUTION[src] if src in gov_import.ATTRIBUTION else "Trail data © OpenStreetMap contributors (ODbL).")
+                    + " Elevation: Copernicus DEM via Open-Meteo."
                 )
                 rec = {
                     "id": tid, "name": name, "region": region["label"],
@@ -520,32 +525,54 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                     "route": route,
                     "distanceM": round(published * MI) if published else round(hike_len),
                     "gainM": None if gain is None else round(gain),
-                    "hikeType": kind, "source": "curated" if hike else "osm",
-                    "sourceUrl": c["url"], "notes": note,
+                    "hikeType": kind, "source": "curated" if hike else src,
+                    "sourceUrl": c["url"] or "", "links": {src: c["url"]} if c["url"] else {}, "pathSource": src, "notes": note,
                     "createdAt": now, "updatedAt": now, "importedAt": now,
                 }
+                # A trail you already have (from any source): add this source's link, and its
+                # path only if it ranks higher than the current one (never over your own paths).
+                # One you deleted stays deleted.
+                match = sources.find_match(existing.values(), rec)
+                if match:
+                    if not match.get("deleted") and sources.merge_into(match, rec, src, now):
+                        save_existing(db, match, next_srv_ts)
+                        _set(merged=status()["merged"] + 1)
+                    else:
+                        _set(skipped_existing=status()["skipped_existing"] + 1)
+                    if c["url"]:
+                        known_urls.add(c["url"])
+                    continue
                 db.execute(
                     "INSERT OR IGNORE INTO trails(id,data,updated_at,srv_ts) VALUES(?,?,?,?)",
                     (tid, json.dumps(rec), now, next_srv_ts()),
                 )
                 db.commit()
                 existing[tid] = rec
-                saved.append(rec)
-                known_urls.add(c["url"])
+                if c["url"]:
+                    known_urls.add(c["url"])
                 added += 1
                 _set(added=added, curated_matched=status()["curated_matched"] + (1 if hike else 0),
                      added_ids=status().get("added_ids", []) + [tid])
         db.close()
-        _set(running=False, stage=f"Done: added {added} trails", finished_at=int(time.time() * 1000))
+        merged = status().get("merged", 0)
+        _set(running=False, stage=f"Done: added {added} trails" + (f", updated {merged}" if merged else ""), finished_at=int(time.time() * 1000))
     except Exception as ex:
         _set(running=False, stage="Failed", error=str(ex), finished_at=int(time.time() * 1000))
 
 
-def start(db_connect, next_srv_ts, regions, min_mi, max_mi, include_curated=True):
+def save_existing(db, rec, next_srv_ts):
+    db.execute(
+        "UPDATE trails SET data=?, updated_at=?, srv_ts=? WHERE id=?",
+        (json.dumps(rec), rec["updatedAt"], next_srv_ts(), rec["id"]),
+    )
+    db.commit()
+
+
+def start(db_connect, next_srv_ts, regions, min_mi, max_mi, include_curated=True, srcs=ALL_SOURCES):
     if status().get("running"):
         return False
     t = threading.Thread(
-        target=run_import, args=(db_connect, next_srv_ts, regions, min_mi, max_mi, include_curated), daemon=True
+        target=run_import, args=(db_connect, next_srv_ts, regions, min_mi, max_mi, include_curated, srcs), daemon=True
     )
     _set(running=True, stage="Starting")
     t.start()

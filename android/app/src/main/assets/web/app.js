@@ -596,6 +596,7 @@
       if (trail && (!trail.route || trail.route.length < 2) && hike.track.length > 5) {
         if (await confirmBox(`${trail.name} has no saved path yet. Use this hike's track as the trail path?`, "Use track")) {
           trail.route = hike.track.map((p) => [p[0], p[1], p[2]]);
+          Sources.setOwnPath(trail, "recorded");
           trail.distanceM = Math.round(Geo.pathLength(trail.route));
           trail.gainM = Math.round(Geo.elevationGain(trail.route));
           if (!trail.location) trail.location = { lat: trail.route[0][0], lon: trail.route[0][1] };
@@ -690,8 +691,9 @@
     } catch { return null; }
   }
 
-  function applyRoute(trail, pts) {
+  function applyRoute(trail, pts, how = "manual") {
     trail.route = Geo.simplify(pts.map((p) => [p[0], p[1], p[2] ?? null]), 2);
+    Sources.setOwnPath(trail, how);
     trail.distanceM = Math.round(Geo.pathLength(trail.route));
     trail.gainM = Math.round(Geo.elevationGain(trail.route));
     trail.location = { lat: trail.route[0][0], lon: trail.route[0][1] };
@@ -703,8 +705,8 @@
     else if (g.waypoint) trail.location = { lat: g.waypoint[0], lon: g.waypoint[1] };
     if (!trail.name && g.name) trail.name = g.name.replace(/\s+trailhead$/i, "");
     if (!trail.region && g.area) trail.region = g.area;
-    const at = (g.links || []).find((l) => /alltrails\.|openstreetmap\./i.test(l));
-    if (at && !trail.sourceUrl) trail.sourceUrl = at;
+    // links inside the GPX (Gaia GPS, FriendHike, AllTrails, OpenStreetMap pages); keep any you set
+    for (const l of g.links || []) { const k = Sources.kindOfUrl(l); if (k && !Sources.linksOf(trail)[k]) Sources.setLink(trail, l); }
     if (g.tk) {
       mergeRatings(trail, g.tk.ratings);
       if (g.tk.difficulty && !trail.difficulty) trail.difficulty = g.tk.difficulty;
@@ -748,6 +750,24 @@
     }
   }
 
+  // Fold a trail you just entered into one you already have. Your own paths (recorded or
+  // entered by hand) are never replaced; any other path gives way to the one you entered.
+  function mergeIntoTrail(t, draft) {
+    for (const url of Object.values(Sources.linksOf(draft))) Sources.setLink(t, url);
+    let msg = "";
+    if (draft.route && draft.route.length > 1) {
+      if (Sources.canReplace(t, "manual")) {
+        for (const f of ["route", "location", "distanceM", "gainM"]) if (draft[f] != null) t[f] = draft[f];
+        if (draft.enteredFrom) t.enteredFrom = draft.enteredFrom;
+        Sources.setOwnPath(t, "manual");
+      } else {
+        msg = `Link added. ${t.name} keeps its own path (${Sources.pathLabel(t).toLowerCase()}).`;
+      }
+    } else if (!t.location && draft.location) t.location = draft.location;
+    t.sourceUrl = Sources.shareLink(t);
+    return msg;
+  }
+
   // ------------------------------------------------------------------ ratings, favorites, difficulty
   const ME = { id: null, name: "Me" };
   function ratingInfo(t) {
@@ -782,7 +802,7 @@
     return { level: mi < 4 ? "Easy" : mi < 8 ? "Moderate" : mi < 12 ? "Hard" : "Strenuous", auto: true };
   }
   const lengthLabel = (t) => (t.hikeType === "loop" ? "Loop" : t.hikeType === "out-and-back" ? "Round trip" : "Length");
-  const linkLabel = (url) => (/alltrails\./i.test(url) ? "AllTrails" : /openstreetmap\./i.test(url) ? "OpenStreetMap" : "Link");
+  const linkLabel = (url) => Sources.label(url);
 
   // ------------------------------------------------------------------ filters (shared by list + map)
   const F_DEFAULT = { minMi: null, maxMi: null, minGain: null, maxGain: null, diffs: [], favorites: false, minRating: 0, hiked: "any", sort: "recent" };
@@ -926,12 +946,13 @@
     if (stats) lines.push(stats + (diff ? ` · ${diff}` : ""));
     if (ri.count) lines.push(`Rating: ${starsText(ri.avg)} (${ri.count} rating${ri.count > 1 ? "s" : ""} in TrailKeeper)`);
     if (head) lines.push(`Trailhead (Google Maps): ${mapsLink(head.lat, head.lon)}`);
-    if (t.sourceUrl) lines.push(`${linkLabel(t.sourceUrl)}: ${t.sourceUrl}`);
+    const link = Sources.shareLink(t);
+    if (link) lines.push(`${linkLabel(link)}: ${link}`);
     if (t.notes) lines.push("", t.notes);
     const desc = [t.region ? `Area: ${t.region}` : null, stats || null, "Shared from TrailKeeper"].filter(Boolean).join("\n");
     const gpx = hasRoute || head
       ? Geo.toGPX(t.name, hasRoute ? t.route : [], {
-          desc, link: t.sourceUrl || null, linkText: t.sourceUrl ? linkLabel(t.sourceUrl) : "Link",
+          desc, link: link || null, linkText: link ? linkLabel(link) : "Link",
           waypoint: head ? [head.lat, head.lon] : null, waypointName: `${t.name} trailhead`,
           ext: shareExt(t),
         })
@@ -954,11 +975,12 @@
     if (trail && trail.region) lines.push(trail.region);
     lines.push(stats);
     if (start) lines.push(`Start (Google Maps): ${mapsLink(start[0], start[1])}`);
-    if (trail && trail.sourceUrl) lines.push(`${linkLabel(trail.sourceUrl)}: ${trail.sourceUrl}`);
+    const link = trail ? Sources.shareLink(trail) : "";
+    if (link) lines.push(`${linkLabel(link)}: ${link}`);
     const desc = [trail && trail.region ? `Area: ${trail.region}` : null, `Recorded hike, ${fmt.date(h.startedAt)}`, stats, "Shared from TrailKeeper"].filter(Boolean).join("\n");
     const gpx = h.track && h.track.length > 1
       ? Geo.toGPX(name, h.track, {
-          timed: true, desc, breaks: h.breaks, link: trail && trail.sourceUrl ? trail.sourceUrl : null, linkText: trail && trail.sourceUrl ? linkLabel(trail.sourceUrl) : "Link",
+          timed: true, desc, breaks: h.breaks, link: link || null, linkText: link ? linkLabel(link) : "Link",
           waypoint: start ? [start[0], start[1]] : null, waypointName: `${name} trailhead`,
           ext: trail ? shareExt(trail) : null,
         })
@@ -974,7 +996,7 @@
   }
 
   async function shareGpxFile(s) {
-    const body = `${s.text}\n\nGPX route attached — opens in TrailKeeper, AllTrails, Gaia GPS, OsmAnd and most hiking apps.`;
+    const body = `${s.text}\n\nGPX route attached — opens in TrailKeeper, Gaia GPS, AllTrails, OsmAnd and most hiking apps.`;
     if (Native.has) { Native.call("shareFile", s.fileName, "application/gpx+xml", s.gpx, body, s.title); return; }
     const file = new File([s.gpx], s.fileName, { type: "application/gpx+xml" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1429,10 +1451,10 @@
     const draft = { id: Geo.uuid(), name: "", region: "", sourceUrl: "", location: null, route: null, createdAt: Date.now() };
     app.innerHTML = `
       <div class="card">
-        <label for="link">AllTrails link, or a trail someone shared with you (text or GPX)</label>
-        <textarea id="link" placeholder="https://www.alltrails.com/trail/us/california/…"></textarea>
+        <label for="link">Trail link (FriendHike, Gaia GPS, AllTrails or Wikiloc), or a trail someone shared with you (text or GPX)</label>
+        <textarea id="link" placeholder="https://friendhike.com/trails/usa/…  or  https://www.gaiagps.com/hike/…"></textarea>
         <div class="btn-row"><button class="btn" id="parse">Read</button><button class="btn secondary" id="gpxOnly">Import GPX file</button></div>
-        <p class="small muted">The link gives the trail's name and area. For the exact path, attach a GPX file (AllTrails+ "Download route"), trace it on the map, or record it on your first hike.</p>
+        <p class="small muted">The link gives the trail's name (and area, for FriendHike and AllTrails). For the exact path, attach the GPX file from the trail's page ("Download GPX" on FriendHike, Gaia GPS or Wikiloc, "Download route" with AllTrails+), trace it on the map, or record it on your first hike.</p>
       </div>
       <div id="details" hidden>
         <div class="card">
@@ -1471,35 +1493,38 @@
         if (await offerMergeShared(g, (g.name || "").replace(/\s+trailhead$/i, ""))) return;
         draft.name = "";
         applyGpx(draft, g);
-        const at = text.replace(gpxText, "").match(/https?:\/\/[^\s"'<>]*alltrails\.[^\s"'<>]+/i);
-        if (!draft.sourceUrl && at) draft.sourceUrl = at[0];
+        for (const u of text.replace(gpxText, "").match(/https?:\/\/[^\s"'<>]+/gi) || []) {
+          const k = Sources.kindOfUrl(u);
+          if (k && !Sources.linksOf(draft)[k]) Sources.setLink(draft, u.replace(/[).,]+$/, ""));
+        }
         showDetails();
         $("#locNote").textContent = draft.route ? `Path imported from the pasted GPX: ${fmt.dist(draft.distanceM)}.` : "Trailhead imported from the pasted GPX.";
         return;
       }
       // 2) a shared summary with a Google Maps trailhead link (no GPX)
       const maps = text.match(/google\.[a-z.]+\/maps\/search\/\?api=1&query=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/i);
-      let info = Geo.parseAllTrails(text);
+      let info = Sources.parseLink(text) || Geo.parseAllTrails(text);
       if (!info && maps) {
         const first = text.trim().split("\n")[0].replace(/\s+[—-]\s+hiked .*$/i, "").trim();
         info = { url: null, name: first.slice(0, 80), region: null, slug: null, isShort: false };
       }
-      if (!info) { toast("That doesn't look like an AllTrails link or a shared trail."); return; }
+      if (!info) { toast("That doesn't look like a FriendHike, Gaia GPS, AllTrails or Wikiloc link, or a shared trail."); return; }
       if (info.isShort && info.url) {
         toast("Short link – asking home server to expand it…");
         const full = await resolveShort(info.url);
         if (full) info = { ...Geo.parseAllTrails(full), name: info.name || Geo.parseAllTrails(full).name };
         else if (!info.name) { toast("Couldn't expand the short link away from home. Type the name below."); }
       }
-      const dup = S.trails.find((t) => (info.slug && t.slug === info.slug) || (info.name && t.name.toLowerCase() === info.name.toLowerCase()));
+      const dup = S.trails.find((t) => (info.slug && t.slug === info.slug) || (info.url && Object.values(Sources.linksOf(t)).includes(info.url)) || (info.name && t.name.toLowerCase() === info.name.toLowerCase()));
       if (dup && (await confirmBox(`You already saved ${dup.name}. Open it instead?`, "Open it"))) {
         return go("trail", { id: dup.id }, { replace: true });
       }
-      draft.sourceUrl = info.url || "";
+      draft.sourceUrl = "";
+      draft.links = {};
+      if (info.url && Sources.setLink(draft, info.url)) draft.enteredFrom = Sources.kindOfUrl(info.url);
       draft.name = info.name || "";
       draft.region = info.region || "";
       draft.slug = info.slug || null;
-      if (info.url && !/alltrails\./i.test(info.url)) draft.sourceUrl = "";
       showDetails();
       if (maps) {
         draft.location = { lat: +maps[1], lon: +maps[2] };
@@ -1527,6 +1552,17 @@
       } else if (e.target.id === "save") {
         draft.name = $("#name").value.trim() || "Untitled trail";
         draft.region = $("#region").value.trim();
+        if (draft.route && !draft.pathSource) Sources.setOwnPath(draft, "manual");
+        const same = S.trails.find((t) => !t.deleted && Sources.sameHike(t, draft));
+        if (same && (await confirmBox(`This looks like ${same.name}, which you already have. Add this ${draft.route ? "trail's link and path" : "link"} to it instead of saving a second copy?`, "Add to it"))) {
+          const msg = mergeIntoTrail(same, draft);
+          await DB.save("trails", same);
+          await loadAll();
+          go("trail", { id: same.id }, { replace: true });
+          Sync.run();
+          if (msg) toast(msg, 4000);
+          return;
+        }
         await DB.save("trails", draft);
         await loadAll();
         go("trail", { id: draft.id }, { replace: true });
@@ -1558,7 +1594,9 @@
     app.innerHTML = `
       <div class="map" id="map"><div class="map-tools"><button id="layerBtn" title="Map layer">&#9638;</button><button id="tLoc" title="Where am I?">&#9678;</button></div></div>
       <div class="card">
-        <div class="small muted">${esc(t.region || "")}${t.sourceUrl ? ` · <a href="${esc(t.sourceUrl)}" target="_blank" rel="noopener">${linkLabel(t.sourceUrl)} page</a>` : ""}</div>
+        <div class="small muted">${esc(t.region || "")}${(() => { const l = Sources.shareLink(t); return l ? `${t.region ? " · " : ""}<a href="${esc(l)}" target="_blank" rel="noopener">${linkLabel(l)} page</a>` : ""; })()}</div>
+        ${(() => { const o = Sources.otherLinks(t); return o.length ? `<div class="small muted">Also on: ${o.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a>`).join(", ")}</div>` : ""; })()}
+        ${Sources.pathSource(t) ? `<div class="small muted">${esc(Sources.pathLabel(t))}</div>` : ""}
         ${rateRow(t)}
         <div class="badges" style="margin-top:2px">${(() => { const d = difficulty(t); return d.level ? `<button class="badge diff-${d.level.toLowerCase()} as-btn" id="diffBtn">${d.level}${d.auto ? " (est.)" : ""} ✎</button>` : ""; })()}
           ${raterList(t)}</div>
@@ -1632,13 +1670,26 @@
         { label: "Rename", value: "rename" },
         { label: "Edit area", value: "region" },
         { label: "Notes", value: "notes" },
-        { label: "Edit AllTrails link", value: "link" },
+        { label: "Add or change a trail link", sub: "FriendHike, Gaia GPS, AllTrails, Wikiloc or OpenStreetMap", value: "link" },
+        ...(Object.keys(Sources.linksOf(t)).length ? [{ label: "Remove a trail link", value: "unlink" }] : []),
         { label: "Set difficulty", value: "difficulty" },
         { label: "Delete trail", value: "delete" },
       ]);
-      if (v === "rename" || v === "region" || v === "notes" || v === "link") {
-        const field = { rename: "name", region: "region", notes: "notes", link: "sourceUrl" }[v];
-        const val = await askText({ name: "Trail name", region: "Area", notes: "Notes", sourceUrl: "AllTrails link" }[field], t[field] || "", field === "notes");
+      if (v === "link") {
+        const val = await askText("Trail page link (FriendHike, Gaia GPS, AllTrails, Wikiloc or OpenStreetMap)", "");
+        if (!val) return;
+        const url = (val.match(/https?:\/\/[^\s"'<>]+/i) || [""])[0].replace(/[).,]+$/, "");
+        if (!Sources.setLink(t, url)) return toast("That isn't a FriendHike, Gaia GPS, AllTrails, Wikiloc or OpenStreetMap link.");
+        await DB.save("trails", t);
+      } else if (v === "unlink") {
+        const links = Sources.linksOf(t);
+        const k = await choose("Remove which link?", Object.keys(links).map((x) => ({ label: Sources.label(x), sub: links[x], value: x })));
+        if (!k) return;
+        Sources.removeLink(t, k);
+        await DB.save("trails", t);
+      } else if (v === "rename" || v === "region" || v === "notes") {
+        const field = { rename: "name", region: "region", notes: "notes" }[v];
+        const val = await askText({ name: "Trail name", region: "Area", notes: "Notes" }[field], t[field] || "", field === "notes");
         if (val == null) return;
         t[field] = val || (field === "name" ? t.name : "");
         await DB.save("trails", t);
@@ -1746,6 +1797,7 @@
       if (mode === "trace") {
         if (pts.length < 2) return toast("Add at least two points.");
         t.route = pts;
+        Sources.setOwnPath(t, "manual");
         t.distanceM = Math.round(Geo.pathLength(pts));
         t.gainM = Math.round(Geo.elevationGain(pts)) || t.gainM || 0;
         if (!t.location) t.location = { lat: pts[0][0], lon: pts[0][1] };
@@ -2029,7 +2081,7 @@
       if (!name) return;
       const first = parts.map((p) => trailById(p.trailId)).find(Boolean);
       const t = { id: Geo.uuid(), name, region: first?.region || "", sourceUrl: "", location: null, route: null, createdAt: Date.now(), fromHike: h.id };
-      applyRoute(t, Parts.asRoute(h));
+      applyRoute(t, Parts.asRoute(h), "recorded");
       if (t.route.length > 1 && Geo.dist(t.route[0], t.route[t.route.length - 1]) < 150) t.hikeType = "loop";
       t.lastHikedAt = h.startedAt;
       await DB.save("trails", t);
@@ -2225,13 +2277,17 @@
       </div>
       <div class="card">
         <b>Load trails</b>
-        <p class="small muted" style="margin:4px 0 0">Adds hiking trails from OpenStreetMap to your list. Your home server downloads them, so you need to be home.</p>
+        <p class="small muted" style="margin:4px 0 0">Adds hiking trails from OpenStreetMap, the US Forest Service and the National Park Service to your list. A trail you already have gets the new source's link instead of a second copy, and its path is only replaced by a higher-ranked source, never over a path you recorded or added. Your home server downloads them, so you need to be home.</p>
         <div id="impRegions" class="small muted">Checking server…</div>
+        <div class="small muted" style="margin-top:6px">Sources</div>
+        <label class="check" style="margin:0"><input type="checkbox" data-src="osm" checked> OpenStreetMap</label>
+        <label class="check" style="margin:0"><input type="checkbox" data-src="usfs" checked> US Forest Service</label>
+        <label class="check" style="margin:0"><input type="checkbox" data-src="nps" checked> National Park Service</label>
         <div class="row"><label style="margin:0">Round-trip length</label><input type="text" inputmode="decimal" id="impMin" value="3" style="width:60px"> to <input type="text" inputmode="decimal" id="impMax" value="15" style="width:60px"> mi</div>
         <div class="btn-row"><button class="btn" id="impGo">Load trails</button></div>
         <div class="small" id="impStatus"></div>
         <div class="progress" id="impProg" hidden><div style="width:100%;animation:pulse 1.2s infinite"></div></div>
-        <p class="small muted" style="margin-bottom:0">Trail data © OpenStreetMap contributors (ODbL). Elevation from Copernicus DEM via Open-Meteo.</p>
+        <p class="small muted" style="margin-bottom:0">Trail data © OpenStreetMap contributors (ODbL); USDA Forest Service (public domain); National Park Service. Elevation from Copernicus DEM via Open-Meteo.</p>
       </div>
       ${Watch.has() ? `<div class="card">
         <b>Garmin watch</b>
@@ -2296,6 +2352,7 @@
       if (!st.stage) { el.textContent = ""; return; }
       el.innerHTML = esc(st.stage) + (st.running && st.added ? ` · ${st.added} added so far` : "") +
         (st.error ? `<br><span class="err">${esc(st.error)}</span>` : "") +
+        ((st.warnings || []).length ? `<br><span class="err">Skipped: ${esc(st.warnings.join("; "))}</span>` : "") +
         (!st.running && st.curated_missing && st.curated_missing.length ? `<br><span class="muted">Popular hikes not found on the map: ${esc(st.curated_missing.join(", "))}</span>` : "");
     };
     const pollImp = async (fromStart) => {
@@ -2321,7 +2378,9 @@
     $("#impGo").onclick = async () => {
       const regions = $$("[data-region]:checked").map((x) => x.dataset.region);
       if (!regions.length) return toast("Pick at least one area");
-      const body = { regions, minMi: parseFloat($("#impMin").value) || 3, maxMi: parseFloat($("#impMax").value) || 15 };
+      const sources = $$("[data-src]:checked").map((x) => x.dataset.src);
+      if (!sources.length) return toast("Pick at least one source");
+      const body = { regions, sources, minMi: parseFloat($("#impMin").value) || 3, maxMi: parseFloat($("#impMax").value) || 15 };
       try {
         const r = await fetch(S.server + "/api/import/osm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const j = await r.json();

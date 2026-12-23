@@ -252,12 +252,14 @@
     card.hidden = false;
     card.innerHTML = `
       <b>Find trails in this area</b>
-      <div class="small muted">About ${wMi.toFixed(0)} × ${hMi.toFixed(0)} miles · from OpenStreetMap</div>
+      <div class="small muted">About ${wMi.toFixed(0)} × ${hMi.toFixed(0)} miles</div>
       ${tooBig ? `<p class="small err">That's a big area — select about 50 miles across or less.</p>` : ""}
       <label class="f">Area name (shown on these trails)</label>
       <input type="text" id="impName" placeholder="e.g. Anza-Borrego" style="width:100%">
       <label class="f">Round-trip length (miles)</label>
       <div class="row"><input type="number" id="impMin" value="3" min="0" step="0.5" style="width:80px"> to <input type="number" id="impMax" value="15" min="1" step="0.5" style="width:80px"></div>
+      <label class="f">Sources</label>
+      <div class="small"><label><input type="checkbox" data-src="osm" checked> OpenStreetMap</label> <label><input type="checkbox" data-src="usfs" checked> US Forest Service</label> <label><input type="checkbox" data-src="nps" checked> National Park Service</label></div>
       <div id="impStatus" class="small" style="margin-top:8px"></div>
       <div class="progress" id="impProg" hidden><div></div></div>
       <div class="row" style="margin-top:10px"><button class="btn secondary" id="impCancel">Cancel</button><button class="btn" id="impGo" ${tooBig ? "disabled" : ""}>Load trails</button></div>`;
@@ -266,7 +268,9 @@
       const body = {
         areas: [{ bbox: [r.s, r.w, r.n, r.e], label: $("#impName").value.trim() || "Selected area" }],
         minMi: parseFloat($("#impMin").value) || 0, maxMi: parseFloat($("#impMax").value) || 15, curated: false,
+        sources: [...card.querySelectorAll("[data-src]:checked")].map((x) => x.dataset.src),
       };
+      if (!body.sources.length) { $("#impStatus").textContent = "Pick at least one source."; return; }
       $("#impGo").disabled = true;
       const res = await fetch("/api/import/osm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await res.json();
@@ -281,7 +285,7 @@
       await new Promise((r) => setTimeout(r, 2000));
       let st;
       try { st = (await (await fetch("/api/import/status")).json()).status; } catch { continue; }
-      $("#impStatus").textContent = st.stage + (st.running && st.added ? ` · ${st.added} added` : "");
+      $("#impStatus").textContent = st.stage + (st.running && st.added ? ` · ${st.added} added` : "") + ((st.warnings || []).length ? ` (skipped: ${st.warnings.join("; ")})` : "");
       if (!st.running) {
         $("#impProg").hidden = true;
         await load();
@@ -423,7 +427,9 @@
       <a class="back" href="#/trails">&#8592; All trails</a>
       <div class="card">
         <h2>${t.favorite ? "♥ " : ""}${esc(t.name)}</h2>
-        <div class="muted small">${esc(t.region || "")}${t.sourceUrl ? ` · <a href="${esc(t.sourceUrl)}" target="_blank">${/alltrails/i.test(t.sourceUrl) ? "AllTrails" : /openstreetmap/i.test(t.sourceUrl) ? "OpenStreetMap" : "Link"}</a>` : ""}</div>
+        <div class="muted small">${esc(t.region || "")}${(() => { const l = Sources.shareLink(t); return l ? `${t.region ? " · " : ""}<a href="${esc(l)}" target="_blank" rel="noopener">${esc(Sources.label(l))}</a>` : ""; })()}</div>
+        ${(() => { const o = Sources.otherLinks(t); return o.length ? `<div class="muted small">Also on: ${o.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a>`).join(", ")}</div>` : ""; })()}
+        ${Sources.pathSource(t) ? `<div class="muted small">${esc(Sources.pathLabel(t))}</div>` : ""}
         <div class="badges" style="margin-top:6px">${badges(t)}</div>
         <div class="stats">
           <div class="stat"><b>${t.distanceM ? fmt.dist(t.distanceM) : "–"}</b><span>${lengthLabel(t)}</span></div>
@@ -605,7 +611,7 @@
     const t = {
       id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())), name: name.trim(), region: first ? first.region || "" : "", sourceUrl: "",
       route, location: { lat: route[0][0], lon: route[0][1] }, distanceM: Math.round(Geo.pathLength(route)), gainM: Math.round(Geo.elevationGain(route)),
-      createdAt: Date.now(), updatedAt: Date.now(), fromHike: h.id, lastHikedAt: h.startedAt,
+      createdAt: Date.now(), updatedAt: Date.now(), fromHike: h.id, pathSource: "recorded", lastHikedAt: h.startedAt,
     };
     if (route.length > 1 && Geo.dist(route[0], route[route.length - 1]) < 150) t.hikeType = "loop";
     try {

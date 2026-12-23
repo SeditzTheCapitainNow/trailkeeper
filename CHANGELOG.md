@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Added
+- Trail sources: paste or share links from **FriendHike**, **Gaia GPS** and **Wikiloc** (as well as AllTrails) and attach the GPX from the trail's page. Trails can hold several links; the trail page shows the main one, "Also on" for the rest, and where the path came from. New trail menu items: *Add or change a trail link*, *Remove a trail link*.
+- Trail import from the **US Forest Service** (National Forest System Trails) and the **National Park Service** (NPS Public Trails), alongside OpenStreetMap; pick sources in *Load trails* and *Find more trails here*. New `sources` option for `POST /api/import/osm`.
+- Source ranking for the same hike from several sources: recorded hike, your own GPX/tracing, FriendHike, OpenStreetMap, Forest Service, Park Service, Gaia GPS, AllTrails, Wikiloc. Recorded and hand-added paths are never replaced. Same hike = similar names, trailheads within ~300 m, lengths within 15%. Server setting `TK_SOURCE_ORDER`.
+- Adding a trail you already have offers to add its link and path to the existing trail instead of saving a copy.
+
+### Changed
+- Sharing a trail or hike links to the page of the source its path came from (or the page you added it from), instead of always the AllTrails link.
+- Trail import no longer skips trails you already have: it adds the new source's link, and its path when that source ranks higher. Trails you deleted stay deleted.
 - Share a hike's photos from the phone (pick which, full quality or smaller, with a caption) through Android's share sheet: Messages, Gmail, Google Drive, Google Photos and more.
 - Download a hike's photos as a ZIP from the server web page; new endpoint `GET /api/hikes/<id>/photos.zip`.
 - Photo spots added after a hike: automatically from photos with GPS (unless the watch marked a spot within 5 minutes), or by tapping the track (phone and web). Added spots are blue; watch spots stay gold. Add photos to a spot, or remove an added spot, from its pop-up.

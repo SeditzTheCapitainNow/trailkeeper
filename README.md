@@ -40,8 +40,9 @@
 ## What it does
 
 **Phone app (Android)**
-- **Save trails from AllTrails.** In AllTrails, tap *Share → TrailKeeper*, or paste a share link. You can also import a GPX file, trace a trail on the map, or use a recorded hike as the trail's path.
-- **Load ready-made trails** from OpenStreetMap plus a curated list of popular hikes for an area.
+- **Save trails from FriendHike, Gaia GPS, AllTrails or Wikiloc.** Share or paste the trail's link, and attach the GPX file from its page. You can also import a GPX file, trace a trail on the map, or use a recorded hike as the trail's path.
+- **Load ready-made trails** from OpenStreetMap, the US Forest Service and the National Park Service, plus a curated list of popular hikes for an area.
+- **One trail, many sources.** When two sources have the same hike, TrailKeeper keeps one trail with every source's link, takes the path from the best-ranked source, and shares that source's link (see [Trail sources and ranking](#trail-sources-and-ranking)).
 - **Trail map** with clustered trailhead pins, filters (distance, elevation gain, difficulty, rating, favorites, hiked/not hiked) and sorting. *Nearest to me* is one of the sorts.
 - **Favorites, star ratings and difficulty.** Ratings travel with shared trails and are combined, one vote per person.
 - **Offline topo and satellite maps** (USGS) downloaded per trail.
@@ -93,7 +94,9 @@ trailkeeper/
 │   └── monkey.jungle        build config (map screen vs. drawn-track screen)
 ├── server/                  Home sync server (Python, Flask + SQLite)
 │   ├── server.py            sync API, photo storage, web page
-│   ├── osm_import.py        OpenStreetMap trail importer
+│   ├── osm_import.py        trail importer (OpenStreetMap, plus the sources below)
+│   ├── gov_import.py        US Forest Service and National Park Service trails
+│   ├── sources.py           trail sources: ranking, same-hike matching, links
 │   ├── curated_hikes.json   curated list of popular hikes
 │   ├── web/                 the server's web page
 │   └── synology/            ready-to-upload copy for Synology Container Manager
@@ -159,6 +162,9 @@ TK_DATA_DIR=/path/to/trailkeeper-data python server.py   # Windows: set TK_DATA_
 | `TK_UMASK` | `002` | File permissions for new photo files (group-writable) |
 | `TK_OVERPASS_URL` | overpass-api.de | OpenStreetMap Overpass endpoint used by trail import |
 | `TK_ELEVATION_URL` | api.open-meteo.com | Elevation API used by trail import |
+| `TK_USFS_URL` | apps.fs.usda.gov … `EDW_TrailNFSPublish_01` | US Forest Service trails service used by trail import |
+| `TK_NPS_URL` | mapservices.nps.gov … `NPS_Public_Trails` | National Park Service trails service used by trail import |
+| `TK_SOURCE_ORDER` | `friendhike,osm,usfs,nps,gaia,alltrails,wikiloc` | Ranking of trail sources for imports (your recorded and added paths always come first) |
 
 If a firewall is on, allow **TCP 8787** from your home network.
 
@@ -252,11 +258,25 @@ The phone app has five tabs: **Trails · Record · Hikes · Photos · Settings**
 
 | Task | How |
 |---|---|
-| From AllTrails | AllTrails app → **Share → TrailKeeper**, or **Trails → + Add trail** and paste the link. The name and area come from the link; the location is looked up on OpenStreetMap. |
+| From FriendHike, Gaia GPS, AllTrails or Wikiloc | The site's app → **Share → TrailKeeper**, or **Trails → + Add trail** and paste the trail's link. The name (and the area, for FriendHike and AllTrails) comes from the link; the location is looked up on OpenStreetMap. Then **Attach GPX** with the file from the trail's page (*Download GPX* on FriendHike, Gaia GPS or Wikiloc; *Download route* with AllTrails+). If it's a trail you already have, TrailKeeper offers to add the link and path to it instead of saving a copy. |
+| More links for a trail | Trail page → **⋯ → Add or change a trail link** / **Remove a trail link**. The trail page shows the main link, **Also on:** for the others, and where the path came from. |
 | Exact path | Trail page → **Attach GPX**, **Trace path** (tap along the trail on the map), or let your first hike's track become the path. |
 | A trail someone shared with you | Open the `.gpx` they sent with TrailKeeper, or paste their text into **Add trail → Read**. |
-| Load many at once | **Settings → Load trails**, while connected to your home server. Imports hiking trails from OpenStreetMap plus a curated list, 3–15 mi round trip by default. Safe to run again; it only adds new trails. |
+| Load many at once | **Settings → Load trails**, while connected to your home server. Imports hiking trails from OpenStreetMap, the US Forest Service and the National Park Service (tick which) plus a curated list, 3–15 mi round trip by default. Safe to run again: a trail you already have gets the new source's link (and its path, if that source ranks higher and the path isn't your own); trails you deleted stay deleted. |
 | More trails anywhere | Use the server web page's **Find more trails here** (see below). New trails sync to the phone. |
+
+#### Trail sources and ranking
+
+When the same hike comes from more than one source, TrailKeeper keeps one trail. Two trails count as the same hike when their names are similar, their trailheads are within about 300 m (or one trailhead is on the other's path, for loops), and their lengths are within 15%.
+
+The path comes from the highest-ranked source:
+
+1. **Your recorded hike** and 2. **paths you added yourself** (a GPX you attached, a traced path). These are never replaced by any other source.
+3. **FriendHike**, 4. **OpenStreetMap**, 5. **US Forest Service**, 6. **National Park Service**, 7. **Gaia GPS**, 8. **AllTrails**, 9. **Wikiloc**.
+
+A trail with no path yet gets one from any source. Sharing a trail links to the page of the source its path came from; for a path you added yourself, it links to the page you added the trail from (e.g. the Gaia GPS link you pasted). Forest Service and Park Service trails have no web page, so a trail whose path came from them shares its best other link, if any. The server's ranking can be changed with `TK_SOURCE_ORDER`.
+
+**Automatic import vs. pasting links.** OpenStreetMap, the Forest Service and the Park Service publish open data for apps like this, so the server imports from them. FriendHike puts its trail pages behind a Cloudflare bot check (tested from a home network too), and the terms of Gaia GPS (Outside Inc.) and AllTrails forbid automated downloading, so TrailKeeper never fetches pages from those sites: you paste the link and attach the GPX file you downloaded in your browser.
 
 #### Finding a trail
 
@@ -336,7 +356,7 @@ Open `http://<server>:8787` in a browser on your home network.
 - **Trails:** a searchable list and map. Click a trail for its details, its hikes and photos.
 - **Hikes:** history with totals, a year filter and month groups. Click a hike for its map, photos and parts. **✂ Trim hike**, **Covers several trails… / Edit trails** and **Save as new trail** work the same as on the phone. **📍 Add photo spot** adds a blue spot on the track (add its photos from the phone). **⬇ Download photos (ZIP)** gets the hike's full-quality photos (all ticked, untick any you don't want) in one .zip with a caption, ready to attach to an email or drop into Google Drive.
 - **Photos:** a gallery grouped by trail, with a full-size viewer.
-- **Map tools:** **Find more trails here** (drag a box over an area, up to about 0.8° across, to import its trails from OpenStreetMap; new ones are highlighted in blue), **Hikes** (show all hike tracks), **Satellite/Topo**, **All** (zoom to every trail).
+- **Map tools:** **Find more trails here** (drag a box over an area, up to about 0.8° across, to import its trails from OpenStreetMap, the Forest Service and the Park Service; new ones are highlighted in blue), **Hikes** (show all hike tracks), **Satellite/Topo**, **All** (zoom to every trail).
 - **Photo pop-ups:** click a photo marker or a photo-spot pin (gold from the watch, blue added) on the map.
 - **◐ Display:** light, dark or auto mode and color themes for this browser.
 
@@ -353,8 +373,9 @@ Open `http://<server>:8787` in a browser on your home network.
 TrailKeeper contacts these outside services:
 
 - **USGS National Map** (`basemap.nationalmap.gov`): map tiles. Public domain; US coverage only.
-- **OpenStreetMap Nominatim**: looks up a trail's location from its name when you add an AllTrails link (phone).
-- **Overpass API** and **Open-Meteo**: trail import and elevation profiles (server; only when you load or find trails).
+- **OpenStreetMap Nominatim**: looks up a trail's location from its name when you add a trail from a link (phone).
+- **Overpass API**, **USDA Forest Service** and **National Park Service** map services, and **Open-Meteo**: trail import and elevation profiles (server; only when you load or find trails).
+- **FriendHike, Gaia GPS and Wikiloc:** TrailKeeper **never downloads their pages**. It only reads the link you paste; the path comes from the GPX file you download yourself.
 - **AllTrails:** TrailKeeper **never downloads AllTrails pages**. AllTrails' terms forbid scraping. A share link gives the trail name and area. Short `alltrails.page.link` links are expanded by your server, which reads only the redirect. Exact paths come from GPX files (e.g. AllTrails+ *Download route*), tracing, or your own hikes.
 - **Garmin Connect app:** carries messages between the watch and phone over Bluetooth.
 
@@ -442,9 +463,10 @@ The workflow builds the APK and creates the release with the APK and the watch a
 
 - Map tiles: **U.S. Geological Survey, The National Map** (public domain).
 - Trail data: © **OpenStreetMap contributors**, available under the [Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Trails imported from OpenStreetMap remain under the ODbL.
+- Trail data: **USDA Forest Service**, [National Forest System Trails](https://catalog.data.gov/dataset/national-forest-system-trails-feature-layer) (public domain, CC0), and **National Park Service**, NPS Public Trails.
 - Elevation data: [**Open-Meteo**](https://open-meteo.com/) (CC BY 4.0).
 - Geocoding: **Nominatim** / OpenStreetMap (follow its [usage policy](https://operations.osmfoundation.org/policies/nominatim/)).
-- Garmin, Connect IQ, epix and Instinct are trademarks of Garmin Ltd. AllTrails is a trademark of AllTrails, LLC. This project is **not affiliated with or endorsed by** Garmin or AllTrails.
+- Garmin, Connect IQ, epix and Instinct are trademarks of Garmin Ltd. AllTrails is a trademark of AllTrails, LLC. FriendHike, Gaia GPS and Wikiloc belong to their owners. This project is **not affiliated with or endorsed by** Garmin, AllTrails, FriendHike, Gaia GPS or Wikiloc.
 - Built with AI assistance from **Claude** (Anthropic).
 
 ## License

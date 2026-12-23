@@ -426,7 +426,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 @app.post("/api/import/osm")
 def import_osm():
-    """Start importing trails from OpenStreetMap (runs in the background)."""
+    """Start importing trails from OpenStreetMap, the US Forest Service and the National Park
+    Service (runs in the background). Optional "sources": ["osm", "usfs", "nps"]."""
     body = request.get_json(silent=True) or {}
     regions = [r for r in body.get("regions") or [] if isinstance(r, str) and r in osm_import.REGIONS]
     for area in body.get("areas") or []:
@@ -444,9 +445,12 @@ def import_osm():
         max_mi = max(min_mi, float(body.get("maxMi", 15)))
     except (TypeError, ValueError):
         return jsonify(ok=False, error="bad length range"), 400
+    srcs = tuple(s for s in (body.get("sources") or osm_import.ALL_SOURCES) if s in osm_import.ALL_SOURCES)
+    if not srcs:
+        return jsonify(ok=False, error="pick at least one source"), 400
     started = osm_import.start(
         lambda: sqlite3.connect(DB_PATH, timeout=30), next_srv_ts, regions, min_mi, max_mi,
-        bool(body.get("curated", True)),
+        bool(body.get("curated", True)), srcs,
     )
     return jsonify(ok=started, status=osm_import.status())
 
@@ -454,7 +458,7 @@ def import_osm():
 @app.get("/api/import/status")
 def import_status():
     regions = {k: v["label"] for k, v in osm_import.REGIONS.items()}
-    return jsonify(status=osm_import.status(), regions=regions)
+    return jsonify(status=osm_import.status(), regions=regions, sources=list(osm_import.ALL_SOURCES))
 
 
 @app.get("/api/export/<kind>.json")
