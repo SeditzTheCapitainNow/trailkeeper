@@ -159,8 +159,58 @@
     return null;
   }
 
+  // ---- combine a trail with one that leads to it ("Equine Incline Loop via Del Dios")
+  // Same idea as the server's automatic stitching (server/stitch.py): start at the approach
+  // trail's trailhead, follow it to where the two trails are closest, then the target trail
+  // (all the way around and back out for a loop; to its far end and back for a one-way trail).
+  const JOIN_M = 300;
+  function closestPair(a, b) {
+    let best = null;
+    const sa = Math.max(1, Math.floor(a.length / 300)), sb = Math.max(1, Math.floor(b.length / 300));
+    for (let i = 0; i < a.length; i += sa) for (let j = 0; j < b.length; j += sb) {
+      const d = Geo.dist(a[i], b[j]);
+      if (!best || d < best.d) best = { i, j, d };
+    }
+    if (!best) return null;
+    // refine around the coarse match
+    for (let i = Math.max(0, best.i - sa); i <= Math.min(a.length - 1, best.i + sa); i++)
+      for (let j = Math.max(0, best.j - sb); j <= Math.min(b.length - 1, best.j + sb); j++) {
+        const d = Geo.dist(a[i], b[j]);
+        if (d < best.d) best = { i, j, d };
+      }
+    return best;
+  }
+  const isLoopRoute = (t) => t.hikeType === "loop" || (t.route.length > 2 && Geo.dist(t.route[0], t.route[t.route.length - 1]) < 150);
+  // How far apart two trails' paths come (m), or null without paths.
+  function gapBetween(a, b) {
+    if (!a.route || a.route.length < 2 || !b.route || b.route.length < 2) return null;
+    const p = closestPair(a.route, b.route);
+    return p ? p.d : null;
+  }
+  function combine(target, approach) {
+    if (!target.route || target.route.length < 2 || !approach.route || approach.route.length < 2) return null;
+    const A = approach.route, T = target.route;
+    const p = closestPair(A, T);
+    if (!p || p.d > JOIN_M) return null;
+    const inPart = A.slice(0, p.i + 1); // from the approach trail's trailhead to the junction
+    let route, hikeType;
+    if (isLoopRoute(target)) {
+      const core = Geo.dist(T[0], T[T.length - 1]) < 1 ? T.slice(0, -1) : T.slice();
+      const ring = core.slice(p.j).concat(core.slice(0, p.j), [core[p.j]]);
+      route = inPart.concat(ring, inPart.slice().reverse());
+      hikeType = "loop";
+    } else {
+      const fwd = p.j <= (T.length - 1) / 2;
+      route = inPart.concat(fwd ? T.slice(p.j) : T.slice(0, p.j + 1).reverse());
+      hikeType = "out-and-back";
+    }
+    route = route.map((q) => [q[0], q[1], q[2] ?? null]);
+    const len = Geo.pathLength(route);
+    return { route, hikeType, distanceM: Math.round(hikeType === "loop" ? len : 2 * len), approachM: Math.round(Geo.pathLength(inPart)) };
+  }
+
   window.Sources = {
     ORDER, LABELS, rank, kindOfUrl, label, pathLabel, linksOf, pathSource, shareLink, otherLinks, setLink, removeLink,
-    setOwnPath, canReplace, similarNames, sameHike, parseLink,
+    setOwnPath, canReplace, similarNames, sameHike, parseLink, combine, gapBetween, JOIN_M,
   };
 })();

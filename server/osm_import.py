@@ -19,6 +19,7 @@ import urllib.request
 
 import gov_import
 import sources
+import stitch
 
 OVERPASS_URL = os.environ.get("TK_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 ELEVATION_URL = os.environ.get("TK_ELEVATION_URL", "https://api.open-meteo.com/v1/elevation")
@@ -152,7 +153,9 @@ def _http_json(url, data=None, timeout=330):
         return json.loads(r.read().decode("utf-8"))
 
 
-def fetch_overpass(bbox):
+def fetch_overpass(bbox, extra=False):
+    """Hiking routes, named paths and trailheads; with extra=True also every path, parking
+    and path/road junctions (for stitching trails that have no way in)."""
     s, w, n, e = bbox
     b = f"{s},{w},{n},{e}"
     q = f"""[out:json][timeout:300][maxsize:536870912];
@@ -161,7 +164,7 @@ def fetch_overpass(bbox):
   way["highway"~"^(path|footway|bridleway|track)$"]["name"]({b});
   node["highway"="trailhead"]({b});
 );
-out body geom qt;"""
+out body geom qt;""" + (stitch.overpass_extra(b) if extra else "")
     last = None
     for attempt in range(3):
         try:
@@ -221,11 +224,14 @@ def relation_candidates(elements):
 
 def way_group_candidates(elements):
     """Group connected ways that share a name into trails."""
-    by_name = {}
+    by_name, seen = {}, set()
     for el in elements:
-        if el.get("type") != "way" or not el.get("geometry"):
+        if el.get("type") != "way" or not el.get("geometry") or el["id"] in seen:
             continue
+        seen.add(el["id"])
         tags = el.get("tags", {})
+        if tags.get("highway") == "steps":
+            continue
         name = tags.get("name")
         if not wanted_way_name(name, tags.get("highway")):
             continue
@@ -424,10 +430,11 @@ def normalize_regions(regions):
 ALL_SOURCES = ("osm", "usfs", "nps")
 
 
-def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, include_curated=True, srcs=ALL_SOURCES):
+def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, include_curated=True, srcs=ALL_SOURCES,
+               do_stitch=True):
     """db_connect(): returns a sqlite3 connection. Saves new trails; never overwrites
     existing ones (including ones the user deleted)."""
-    _set(running=True, stage="Starting", error=None, added=0, candidates=0, skipped_existing=0, merged=0,
+    _set(running=True, stage="Starting", error=None, added=0, candidates=0, skipped_existing=0, merged=0, stitched=0,
          curated_matched=0, curated_missing=[], finished_at=None, added_ids=[], warnings=[],
          regions=[r["label"] for r in normalize_regions(regions)])
     try:
@@ -441,13 +448,73 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
         added = 0
         now = int(time.time() * 1000)
 
+        def build(tid, name, region, line, kind, length, src, url, hike=None, fixed_start=False, note_lines=(), extra=None):
+            if not fixed_start:
+                line, _ = orient(line, trailheads)
+            line = simplify(line, 4.0)
+            route, up, down = add_elevation(line)
+            time.sleep(0.15)  # be polite to the free elevation API
+            if not fixed_start and not hike and up is not None and kind == "out-and-back" and route[0][2] is not None and route[-1][2] is not None:
+                # no mapped trailhead: assume the trail starts at its low end
+                if route[0][2] > route[-1][2] + 30:
+                    route.reverse()
+                    up, down = down, up
+            gain = None if up is None else (up if kind == "loop" else up + down)
+            head = route[0]
+            note = "\n".join(list(note_lines) + [
+                (gov_import.ATTRIBUTION[src] if src in gov_import.ATTRIBUTION else "Trail data © OpenStreetMap contributors (ODbL).")
+                + " Elevation: Copernicus DEM via Open-Meteo."])
+            rec = {
+                "id": tid, "name": name, "region": region["label"],
+                "location": {"lat": head[0], "lon": head[1]},
+                "route": route, "distanceM": round(length),
+                "gainM": None if gain is None else round(gain),
+                "hikeType": kind, "source": "curated" if hike else src,
+                "sourceUrl": url or "", "links": {src: url} if url else {}, "pathSource": src, "notes": note,
+                "createdAt": now, "updatedAt": now, "importedAt": now,
+            }
+            rec.update(extra or {})
+            return rec
+
+        def store(rec, src, url, curated=False):
+            nonlocal added
+            # A trail you already have (from any source): add this source's link, and its
+            # path only if it ranks higher than the current one (never over your own paths).
+            # One you deleted stays deleted.
+            # a stitched trail ("X via Y") only matches other stitched trails, never X itself
+            match = sources.find_match([t for t in existing.values() if bool(t.get("stitched")) == bool(rec.get("stitched"))], rec)
+            if match:
+                res = "skipped"
+                if not match.get("deleted") and sources.merge_into(match, rec, src, now):
+                    save_existing(db, match, next_srv_ts)
+                    _set(merged=status()["merged"] + 1)
+                    res = "merged"
+                else:
+                    _set(skipped_existing=status()["skipped_existing"] + 1)
+                if url:
+                    known_urls.add(url)
+                return res, match
+            db.execute(
+                "INSERT OR IGNORE INTO trails(id,data,updated_at,srv_ts) VALUES(?,?,?,?)",
+                (rec["id"], json.dumps(rec), now, next_srv_ts()),
+            )
+            db.commit()
+            existing[rec["id"]] = rec
+            if url and not rec.get("stitched"):
+                known_urls.add(url)
+            added += 1
+            _set(added=added, curated_matched=status()["curated_matched"] + (1 if curated else 0),
+                 added_ids=status().get("added_ids", []) + [rec["id"]])
+            return "added", rec
+
         for region in normalize_regions(regions):
             rkey = region["key"]
-            cands, trailheads = [], []
+            cands, trailheads, net = [], [], None
             if "osm" in srcs:
                 _set(stage=f"Downloading {region['label']} from OpenStreetMap (can take a few minutes)")
-                elements = fetch_overpass(region["bbox"])
-                trailheads = [(e["lat"], e["lon"]) for e in elements if e.get("type") == "node" and "lat" in e]
+                elements = fetch_overpass(region["bbox"], extra=do_stitch)
+                trailheads = [(e["lat"], e["lon"]) for e in elements
+                              if e.get("type") == "node" and "lat" in e and (e.get("tags") or {}).get("highway") == "trailhead"]
                 rels = relation_candidates(elements)
                 groups = way_group_candidates(elements)
                 rel_ways = set().union(*[r["way_ids"] for r in rels]) if rels else set()
@@ -464,6 +531,9 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                     _set(warnings=status()["warnings"] + [f"{gov_import.LABELS[src]}: {ex}"])
                     continue
                 gov += [c for c in found if in_bbox(c["line"][0], region["bbox"]) or in_bbox(c["line"][-1], region["bbox"])]
+            if do_stitch and "osm" in srcs:
+                _set(stage=f"{region['label']}: mapping the path network for trails with no way in")
+                net = stitch.Network(elements)
             _set(candidates=status().get("candidates", 0) + len(cands) + len(gov))
 
             # curated hikes for this region first (they get the familiar name)
@@ -488,74 +558,62 @@ def run_import(db_connect, next_srv_ts, regions, min_mi=3.0, max_mi=15.0, includ
                 src = c.get("src", "osm")
                 tid = ("cur-" + re.sub(r"[^a-z0-9]+", "-", hike["name"].lower()).strip("-")) if hike else (
                     f"osm-{c['key']}" if src == "osm" else c["key"])
-                if tid in existing or (c["url"] and c["url"] in known_urls):
-                    _set(skipped_existing=status()["skipped_existing"] + 1)
-                    continue
+                name = hike["name"] if hike else c["name"]
                 kind, one_way, hike_len = classify(c["line"], c["loop_hint"] or (hike or {}).get("type") == "loop")
                 if hike and hike.get("type") in ("loop", "out-and-back"):
                     kind = hike["type"]
                     hike_len = one_way if kind == "loop" else 2 * one_way
+
+                # A trail you can't reach without hiking another one first: save a combined
+                # trail with the way in ("X via Y"), whatever its length, and note it on this one.
+                stranded = None
+                if net is not None and not net.reachable(c["line"]):
+                    way = net.way_in(c["line"], own_names=[name, c["name"]])
+                    if way:
+                        via = stitch.via_text(way["names"]) or "an unnamed path"
+                        line2, kind2 = stitch.combine(c["line"], way, kind == "loop")
+                        sid = "via-" + tid
+                        sname = f"{name} via {via}"
+                        stranded = {"via": sid, "viaName": sname,
+                                    "note": f"No trailhead, parking or road within {stitch.ACCESS_M} m. Reach it on {sname}."}
+                        if sid not in existing:
+                            len2 = path_len(line2) * (1 if kind2 == "loop" else 2)
+                            rec2 = build(sid, sname, region, line2, kind2, len2, src, c["url"], fixed_start=True,
+                                         note_lines=[f"{name} plus the way in along {via} "
+                                                     f"({way['length'] / MI:.1f} mi each way)."],
+                                         extra={"stitchedFrom": tid, "stitched": True})
+                            res, _ = store(rec2, src, c["url"])
+                            if res == "added":
+                                _set(stitched=status()["stitched"] + 1)
+                    else:
+                        stranded = {"via": None, "viaName": None,
+                                    "note": f"No trailhead, parking or road within {stitch.ACCESS_M} m, and no mapped way in."}
+
+                if tid in existing or (c["url"] and c["url"] in known_urls):
+                    t = existing.get(tid)
+                    if stranded and t and not t.get("deleted") and not t.get("stranded") and t.get("source") in ("osm", "curated", src):
+                        t["stranded"] = stranded
+                        t["updatedAt"] = now
+                        save_existing(db, t, next_srv_ts)
+                    _set(skipped_existing=status()["skipped_existing"] + 1)
+                    continue
                 published = (hike or {}).get("miles")
                 check_len = published * MI if published else hike_len
                 if not (min_mi * MI <= check_len <= max_mi * MI):
                     continue
-                line, _ = orient(c["line"], trailheads)
-                line = simplify(line, 4.0)
-                route, up, down = add_elevation(line)
-                time.sleep(0.15)  # be polite to the free elevation API
-                if not hike and up is not None and kind == "out-and-back" and route[0][2] is not None and route[-1][2] is not None:
-                    # no mapped trailhead: assume the trail starts at its low end
-                    if route[0][2] > route[-1][2] + 30:
-                        route.reverse()
-                        up, down = down, up
-                gain = None if up is None else (up if kind == "loop" else up + down)
-                head = route[0]
-                name = hike["name"] if hike else c["name"]
-                note = (
-                    f"{'Loop' if kind == 'loop' else 'Out-and-back'} · "
-                    + (f"published round trip {published} mi · " if published else "")
-                    + f"mapped {'loop' if kind == 'loop' else 'one-way'} {one_way / MI:.1f} mi"
-                    + (f" · {hike['note']}" if hike and hike.get("note") else "")
-                    + "\n" + (gov_import.ATTRIBUTION[src] if src in gov_import.ATTRIBUTION else "Trail data © OpenStreetMap contributors (ODbL).")
-                    + " Elevation: Copernicus DEM via Open-Meteo."
-                )
-                rec = {
-                    "id": tid, "name": name, "region": region["label"],
-                    "location": {"lat": head[0], "lon": head[1]},
-                    "route": route,
-                    "distanceM": round(published * MI) if published else round(hike_len),
-                    "gainM": None if gain is None else round(gain),
-                    "hikeType": kind, "source": "curated" if hike else src,
-                    "sourceUrl": c["url"] or "", "links": {src: c["url"]} if c["url"] else {}, "pathSource": src, "notes": note,
-                    "createdAt": now, "updatedAt": now, "importedAt": now,
-                }
-                # A trail you already have (from any source): add this source's link, and its
-                # path only if it ranks higher than the current one (never over your own paths).
-                # One you deleted stays deleted.
-                match = sources.find_match(existing.values(), rec)
-                if match:
-                    if not match.get("deleted") and sources.merge_into(match, rec, src, now):
-                        save_existing(db, match, next_srv_ts)
-                        _set(merged=status()["merged"] + 1)
-                    else:
-                        _set(skipped_existing=status()["skipped_existing"] + 1)
-                    if c["url"]:
-                        known_urls.add(c["url"])
-                    continue
-                db.execute(
-                    "INSERT OR IGNORE INTO trails(id,data,updated_at,srv_ts) VALUES(?,?,?,?)",
-                    (tid, json.dumps(rec), now, next_srv_ts()),
-                )
-                db.commit()
-                existing[tid] = rec
-                if c["url"]:
-                    known_urls.add(c["url"])
-                added += 1
-                _set(added=added, curated_matched=status()["curated_matched"] + (1 if hike else 0),
-                     added_ids=status().get("added_ids", []) + [tid])
+                rec = build(tid, name, region, c["line"], kind, round(published * MI) if published else hike_len, src, c["url"],
+                            hike=hike, note_lines=[
+                                f"{'Loop' if kind == 'loop' else 'Out-and-back'} · "
+                                + (f"published round trip {published} mi · " if published else "")
+                                + f"mapped {'loop' if kind == 'loop' else 'one-way'} {one_way / MI:.1f} mi"
+                                + (f" · {hike['note']}" if hike and hike.get("note") else "")],
+                            extra={"stranded": stranded} if stranded else None)
+                store(rec, src, c["url"], curated=bool(hike))
         db.close()
         merged = status().get("merged", 0)
-        _set(running=False, stage=f"Done: added {added} trails" + (f", updated {merged}" if merged else ""), finished_at=int(time.time() * 1000))
+        st = status().get("stitched", 0)
+        _set(running=False, stage=f"Done: added {added} trails" + (f" ({st} with a way in to a trail that has none)" if st else "")
+             + (f", updated {merged}" if merged else ""), finished_at=int(time.time() * 1000))
     except Exception as ex:
         _set(running=False, stage="Failed", error=str(ex), finished_at=int(time.time() * 1000))
 

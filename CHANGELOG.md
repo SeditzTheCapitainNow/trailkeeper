@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Trail import from the **US Forest Service** (National Forest System Trails) and the **National Park Service** (NPS Public Trails), alongside OpenStreetMap; pick sources in *Load trails* and *Find more trails here*. New `sources` option for `POST /api/import/osm`.
 - Source ranking for the same hike from several sources: recorded hike, your own GPX/tracing, FriendHike, OpenStreetMap, Forest Service, Park Service, Gaia GPS, AllTrails, Wikiloc. Recorded and hand-added paths are never replaced. Same hike = similar names, trailheads within ~300 m, lengths within 15%. Server setting `TK_SOURCE_ORDER`.
 - Adding a trail you already have offers to add its link and path to the existing trail instead of saving a copy.
+- Trails with no direct access: the import finds trails with no trailhead, parking lot or road within 200 m and saves a combined trail with the shortest way in along other paths ("Equine Incline Loop via Del Dios Highland Trail"), whatever its length. The stranded trail gets a note and is hidden from the list and map by default (new filter *Show trails with no direct access*).
+- *Combine with a trail that leads to it* on a trail's page (phone and web page), and *Mark as having direct access*.
 
 ### Changed
 - Sharing a trail or hike links to the page of the source its path came from (or the page you added it from), instead of always the AllTrails link.

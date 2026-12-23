@@ -198,3 +198,7 @@ main.full .filter-note { display: none; }
 .pick-ck { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; background: #0008; color: #fff; display: grid; place-items: center; font-size: 13px; }
 .pick-th.on .pick-ck { background: var(--accent, #2b8a3e); }
 .pick-t { position: absolute; left: 4px; bottom: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
+
+/* trail with no direct access */
+.note-box { background: #fff4e6; color: #8a3c00; border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+.note-box a { color: inherit; font-weight: 600; }

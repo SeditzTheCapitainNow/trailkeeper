@@ -750,6 +750,45 @@
     }
   }
 
+  // Combine a trail with one that leads to it: "Equine Incline Loop via Del Dios Highland Trail".
+  async function combineTrails(t) {
+    const near = S.trails
+      .filter((o) => o.id !== t.id && !o.deleted && o.route && o.route.length > 1)
+      .map((o) => ({ o, gap: Sources.gapBetween(t, o) }))
+      .filter((x) => x.gap != null && x.gap <= Sources.JOIN_M)
+      .sort((a, b) => a.gap - b.gap)
+      .slice(0, 12);
+    if (!near.length) return toast(`No saved trail with a path comes within ${Sources.JOIN_M} m of ${t.name}. Add the trail that leads to it first.`, 4500);
+    const id = await choose(`Which trail leads to ${t.name}?`, near.map(({ o, gap }) => ({
+      label: o.name, sub: `${o.distanceM ? fmt.dist(o.distanceM) + " · " : ""}${gap < 30 ? "connects" : `${Math.round(gap)} m apart at the closest`} · starts ${fmt.dist(Geo.dist(trailHead(o) || [0, 0], trailHead(t) || [0, 0]))} from this trail's start`, value: o.id,
+    })));
+    if (!id) return;
+    const a = trailById(id);
+    const c = Sources.combine(t, a);
+    if (!c) return toast("Couldn't join those two paths.");
+    const name = await askText("Name for the combined trail", `${t.name} via ${a.name}`);
+    if (!name) return;
+    const nt = {
+      id: Geo.uuid(), name, region: t.region || a.region || "", route: c.route, hikeType: c.hikeType,
+      distanceM: c.distanceM, gainM: Math.round(Geo.elevationGain(c.route)) || null,
+      location: { lat: c.route[0][0], lon: c.route[0][1] }, links: { ...Sources.linksOf(t) }, sourceUrl: "",
+      stitched: true, stitchedFrom: t.id, createdAt: Date.now(),
+      notes: `${t.name} plus the way in along ${a.name} (${fmt.dist(c.approachM)} each way).`,
+    };
+    const k = Sources.kindOfUrl(Sources.shareLink(t));
+    if (k) nt.enteredFrom = k;
+    Sources.setOwnPath(nt, "manual");
+    await DB.save("trails", nt);
+    if (!t.stranded && (await confirmBox(`Hide ${t.name} from the trail list as a trail with no direct access? It stays saved, with a note pointing to ${name}. The list filter can show it again.`, "Hide it"))) {
+      t.stranded = { via: nt.id, viaName: name, note: `No direct access. Reach it on ${name}.` };
+      await DB.save("trails", t);
+    }
+    await loadAll();
+    Sync.run();
+    go("trail", { id: nt.id });
+    toast(`Saved ${name}: ${fmt.dist(nt.distanceM)} ${c.hikeType === "loop" ? "loop" : "round trip"}`, 3500);
+  }
+
   // Fold a trail you just entered into one you already have. Your own paths (recorded or
   // entered by hand) are never replaced; any other path gives way to the one you entered.
   function mergeIntoTrail(t, draft) {
@@ -805,7 +844,7 @@
   const linkLabel = (url) => Sources.label(url);
 
   // ------------------------------------------------------------------ filters (shared by list + map)
-  const F_DEFAULT = { minMi: null, maxMi: null, minGain: null, maxGain: null, diffs: [], favorites: false, minRating: 0, hiked: "any", sort: "recent" };
+  const F_DEFAULT = { minMi: null, maxMi: null, minGain: null, maxGain: null, diffs: [], favorites: false, minRating: 0, hiked: "any", showStranded: false, sort: "recent" };
   let F = { ...F_DEFAULT };
   const unitDist = () => (fmt.metric ? 1000 : 1609.344);
   const unitElev = () => (fmt.metric ? 1 : 0.3048);
@@ -817,6 +856,7 @@
     const hikedSet = new Set(S.hikes.flatMap((h) => Parts.trailIds(h)));
     const out = trails.filter((t) => {
       if (q && !(t.name + " " + (t.region || "")).toLowerCase().includes(q)) return false;
+      if (t.stranded && !F.showStranded) return false; // no trailhead, parking or road nearby
       if (F.favorites && !t.favorite) return false;
       if (F.minMi != null || F.maxMi != null) {
         if (!t.distanceM) return false;
@@ -862,6 +902,7 @@
       <label>Hiked</label>
       <div class="chips">${[["any", "Any"], ["no", "Not yet"], ["yes", "Hiked"]].map(([v, l]) => `<button class="chip ${F.hiked === v ? "on" : ""}" data-hiked="${v}">${l}</button>`).join("")}</div>
       <label class="check"><input type="checkbox" id="fFav" ${F.favorites ? "checked" : ""}> ♥ Favorites only</label>
+      <label class="check"><input type="checkbox" id="fStranded" ${F.showStranded ? "checked" : ""}> Show trails with no direct access <span class="small muted">(no trailhead, parking or road within 200 m; each has a "via" trail with the way in)</span></label>
       <label>Sort list by</label>
       <select id="fSort">${[["recent", "Favorites & recent"], ["nearest", "Nearest to me"], ["rating", "Rating"], ["distance", "Trail length"], ["gain", "Elevation gain"], ["name", "Name"]].map(([v, l]) => `<option value="${v}" ${F.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <p class="small muted">Trails missing distance or elevation data are hidden while those filters are set.</p>
@@ -882,7 +923,7 @@
             diffs: $$("[data-diff].on", m).map((x) => x.dataset.diff),
             minRating: +($("[data-rating].on", m)?.dataset.rating || 0),
             hiked: $("[data-hiked].on", m)?.dataset.hiked || "any",
-            favorites: $("#fFav", m).checked, sort: $("#fSort", m).value,
+            favorites: $("#fFav", m).checked, showStranded: $("#fStranded", m).checked, sort: $("#fSort", m).value,
           });
         }));
       });
@@ -1227,9 +1268,11 @@
     $$(".seg [data-mode]").forEach((b) => (b.onclick = async () => { VIEWS.trails.mode = b.dataset.mode; await DB.kvSet("trailsMode", b.dataset.mode); render(); }));
     $("#filterBtn").onclick = openFilters;
     if ($("#clearF")) $("#clearF").onclick = async () => { F = { ...F_DEFAULT, sort: F.sort }; await DB.kvSet("filters", F); render(); };
+    if ($("#showStr")) $("#showStr").onclick = async (e) => { e.preventDefault(); F = { ...F, showStranded: true }; await DB.kvSet("filters", F); render(); };
   };
   const filterNote = (shown, total) =>
-    activeFilterCount() || VIEWS.trails.q ? `<div class="filter-note">Showing ${shown} of ${total} trails${activeFilterCount() ? ` · <a href="#" id="clearF">clear filters</a>` : ""}</div>` : "";
+    activeFilterCount() || VIEWS.trails.q ? `<div class="filter-note">Showing ${shown} of ${total} trails${activeFilterCount() ? ` · <a href="#" id="clearF">clear filters</a>` : ""}</div>`
+      : !F.showStranded && S.trails.some((t) => t.stranded) ? `<div class="filter-note">${S.trails.filter((t) => t.stranded).length} trail${S.trails.filter((t) => t.stranded).length > 1 ? "s" : ""} with no direct access hidden · <a href="#" id="showStr">show</a></div>` : "";
 
   VIEWS.trails = () => {
     if (VIEWS.trails.mode === "map") return trailsMap();
@@ -1597,6 +1640,8 @@
         <div class="small muted">${esc(t.region || "")}${(() => { const l = Sources.shareLink(t); return l ? `${t.region ? " · " : ""}<a href="${esc(l)}" target="_blank" rel="noopener">${linkLabel(l)} page</a>` : ""; })()}</div>
         ${(() => { const o = Sources.otherLinks(t); return o.length ? `<div class="small muted">Also on: ${o.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a>`).join(", ")}</div>` : ""; })()}
         ${Sources.pathSource(t) ? `<div class="small muted">${esc(Sources.pathLabel(t))}</div>` : ""}
+        ${t.stranded ? `<div class="note-box small">&#9888; ${esc(t.stranded.note || "No trailhead, parking or road nearby.")}${t.stranded.via && trailById(t.stranded.via) ? ` <a href="#" data-opentrail="${esc(t.stranded.via)}">Open ${esc(trailById(t.stranded.via).name)} →</a>` : ""}</div>` : ""}
+        ${t.stitchedFrom && trailById(t.stitchedFrom) ? `<div class="small muted">Includes the way in to <a href="#" data-opentrail="${esc(t.stitchedFrom)}">${esc(trailById(t.stitchedFrom).name)}</a></div>` : ""}
         ${rateRow(t)}
         <div class="badges" style="margin-top:2px">${(() => { const d = difficulty(t); return d.level ? `<button class="badge diff-${d.level.toLowerCase()} as-btn" id="diffBtn">${d.level}${d.auto ? " (est.)" : ""} ✎</button>` : ""; })()}
           ${raterList(t)}</div>
@@ -1665,6 +1710,7 @@
     $("#addPhotos").onclick = async () => importPhotos(await pickFiles({ accept: "image/*", multiple: true }), { trailId: t.id }).then(render);
     $$("[data-hike]").forEach((el) => (el.onclick = () => go("hike", { id: el.dataset.hike })));
     $("#offline").onclick = () => downloadOffline(t);
+    $$("[data-opentrail]", app).forEach((a) => (a.onclick = (e) => { e.preventDefault(); go("trail", { id: a.dataset.opentrail }); }));
     $("#more").onclick = async () => {
       const v = await choose(t.name, [
         { label: "Rename", value: "rename" },
@@ -1673,6 +1719,8 @@
         { label: "Add or change a trail link", sub: "FriendHike, Gaia GPS, AllTrails, Wikiloc or OpenStreetMap", value: "link" },
         ...(Object.keys(Sources.linksOf(t)).length ? [{ label: "Remove a trail link", value: "unlink" }] : []),
         { label: "Set difficulty", value: "difficulty" },
+        ...(hasRoute ? [{ label: "Combine with a trail that leads to it", sub: "Makes a new trail like \"Equine Incline Loop via Del Dios\"", value: "combine" }] : []),
+        ...(t.stranded ? [{ label: "Mark as having direct access", sub: "Show it in the list again", value: "unstrand" }] : []),
         { label: "Delete trail", value: "delete" },
       ]);
       if (v === "link") {
@@ -1692,6 +1740,11 @@
         const val = await askText({ name: "Trail name", region: "Area", notes: "Notes" }[field], t[field] || "", field === "notes");
         if (val == null) return;
         t[field] = val || (field === "name" ? t.name : "");
+        await DB.save("trails", t);
+      } else if (v === "combine") {
+        return combineTrails(t);
+      } else if (v === "unstrand") {
+        delete t.stranded;
         await DB.save("trails", t);
       } else if (v === "difficulty") {
         return setDifficulty(t);

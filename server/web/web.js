@@ -27,6 +27,10 @@
     $("#counts").textContent = `${D.trails.length} trails · ${D.hikes.length} hikes · ${D.photos.length} photos`;
   }
   const trailById = (id) => D.trails.find((t) => t.id === id);
+  // Trails with no trailhead, parking or road nearby are hidden unless you choose to show them;
+  // each has a "via" trail that includes the way in.
+  let showStranded = localStorage.getItem("tk.showStranded") === "1";
+  const shownTrails = () => (showStranded ? D.trails : D.trails.filter((t) => !t.stranded));
   const hikeById = (id) => D.hikes.find((h) => h.id === id);
   const head = (t) => (t.location ? [t.location.lat, t.location.lon] : t.route && t.route.length ? [t.route[0][0], t.route[0][1]] : null);
   const hikedSet = () => new Set(D.hikes.flatMap((h) => Parts.trailIds(h)));
@@ -80,7 +84,7 @@
     const lines = [];
     if (showHikes) for (const h of D.hikes) for (const seg of Trim.segments(h)) if (seg.length > 1) lines.push({ points: seg, color: "rgba(25,113,194,.55)", width: 2 });
     if (map.zoom >= 12) {
-      for (const t of D.trails) {
+      for (const t of shownTrails()) {
         if (!t.route || t.route.length < 2 || (focus && focus.trail === t)) continue;
         const [x, y] = map.project(t.route[0][0], t.route[0][1]);
         if (x < -400 || y < -400 || x > map.w + 400 || y > map.h + 400) continue;
@@ -115,7 +119,7 @@
     }
     // trailhead pins, merged into numbered bubbles when crowded
     const R = 40, groups = [];
-    for (const t of D.trails) {
+    for (const t of shownTrails()) {
       const ll = head(t);
       if (!ll) continue;
       const [x, y] = map.project(ll[0], ll[1]);
@@ -214,7 +218,7 @@
   }
 
   function fitAll() {
-    const pts = D.trails.map(head).filter(Boolean);
+    const pts = shownTrails().map(head).filter(Boolean);
     if (pts.length) map.fit(pts, 60);
   }
 
@@ -389,7 +393,8 @@
   V.trails = () => {
     focus = null;
     const hiked = hikedSet();
-    let list = D.trails.filter((t) => !trailQ || (t.name + " " + (t.region || "")).toLowerCase().includes(trailQ.toLowerCase()));
+    const nStranded = D.trails.filter((t) => t.stranded).length;
+    let list = shownTrails().filter((t) => !trailQ || (t.name + " " + (t.region || "")).toLowerCase().includes(trailQ.toLowerCase()));
     const key = {
       name: (a, b) => a.name.localeCompare(b.name),
       distance: (a, b) => (a.distanceM || 1e12) - (b.distanceM || 1e12),
@@ -401,7 +406,7 @@
     side.innerHTML = `
       <div class="row"><input type="text" class="search grow" id="tq" placeholder="Search trails" value="${esc(trailQ)}">
         <select id="tsort" style="margin-bottom:10px">${[["name", "Name"], ["recent", "Last hiked"], ["rating", "Rating"], ["distance", "Distance"], ["added", "Newest"]].map(([v, l]) => `<option value="${v}" ${trailSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="small muted" style="margin:-4px 2px 8px">${list.length} trails · ${list.filter((t) => hiked.has(t.id)).length} hiked</div>
+      <div class="small muted" style="margin:-4px 2px 8px">${list.length} trails · ${list.filter((t) => hiked.has(t.id)).length} hiked${nStranded ? ` · <label title="Trails with no trailhead, parking or road within 200 m; each has a 'via' trail with the way in"><input type="checkbox" id="showStr" ${showStranded ? "checked" : ""}> show ${nStranded} with no direct access</label>` : ""}</div>
       ${list.map((t) => {
         const ph = D.byTrail[t.id] || [];
         return `<div class="item ${highlight.has(t.id) ? "sel" : ""}" data-t="${t.id}">
@@ -412,6 +417,7 @@
     const q = $("#tq");
     q.oninput = () => { trailQ = q.value; const pos = q.selectionStart; V.trails(); const n = $("#tq"); n.focus(); n.setSelectionRange(pos, pos); };
     $("#tsort").onchange = (e) => { trailSort = e.target.value; V.trails(); };
+    if ($("#showStr")) $("#showStr").onchange = (e) => { showStranded = e.target.checked; localStorage.setItem("tk.showStranded", showStranded ? "1" : "0"); V.trails(); map.draw(); };
     $$("[data-t]").forEach((el) => (el.onclick = () => (location.hash = `#/trail/${el.dataset.t}`)));
     map.draw();
   };
@@ -430,6 +436,8 @@
         <div class="muted small">${esc(t.region || "")}${(() => { const l = Sources.shareLink(t); return l ? `${t.region ? " · " : ""}<a href="${esc(l)}" target="_blank" rel="noopener">${esc(Sources.label(l))}</a>` : ""; })()}</div>
         ${(() => { const o = Sources.otherLinks(t); return o.length ? `<div class="muted small">Also on: ${o.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)}</a>`).join(", ")}</div>` : ""; })()}
         ${Sources.pathSource(t) ? `<div class="muted small">${esc(Sources.pathLabel(t))}</div>` : ""}
+        ${t.stranded ? `<div class="note-box small">&#9888; ${esc(t.stranded.note || "No trailhead, parking or road nearby.")}${t.stranded.via && trailById(t.stranded.via) ? ` <a href="#/trail/${esc(t.stranded.via)}">Open ${esc(trailById(t.stranded.via).name)} →</a>` : ""}</div>` : ""}
+        ${t.stitchedFrom && trailById(t.stitchedFrom) ? `<div class="muted small">Includes the way in to <a href="#/trail/${esc(t.stitchedFrom)}">${esc(trailById(t.stitchedFrom).name)}</a></div>` : ""}
         <div class="badges" style="margin-top:6px">${badges(t)}</div>
         <div class="stats">
           <div class="stat"><b>${t.distanceM ? fmt.dist(t.distanceM) : "–"}</b><span>${lengthLabel(t)}</span></div>
@@ -438,6 +446,11 @@
         </div>
         ${r.list.length ? `<div class="small muted">${r.list.map((x) => `${esc(x.name || "someone")} ${"★".repeat(x.stars)}`).join(" · ")}</div>` : ""}
         ${t.notes ? `<p class="small" style="white-space:pre-wrap">${esc(t.notes)}</p>` : ""}
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">
+          ${t.route && t.route.length > 1 ? `<button class="btn secondary" id="combineBtn" title="Make a new trail that includes the way in, like 'Equine Incline Loop via Del Dios'">Combine with a trail that leads to it…</button>` : ""}
+          ${t.stranded ? `<button class="btn secondary" id="unstrandBtn">Mark as having direct access</button>` : ""}
+        </div>
+        <div id="combineBox"></div>
       </div>
       <h3>Hikes (${hikes.length})</h3>
       ${hikes.map((h) => `<div class="item" data-h="${h.id}"><div class="grow"><b>${fmt.date(h.startedAt)}</b><div class="small muted">${fmt.dist(h.distanceM)} · ${fmt.dur(h.elapsedMs)} · ${fmt.elev(h.gainM)} gain${(D.byHike[h.id] || []).length ? ` · ${(D.byHike[h.id] || []).length} photos` : ""}</div></div><span>&#8250;</span></div>`).join("") || `<p class="muted small">Not hiked yet.</p>`}
@@ -445,6 +458,12 @@
       ${photoGrid(photos)}`;
     bindGrid(side, photos);
     $$("[data-h]").forEach((el) => (el.onclick = () => (location.hash = `#/hike/${el.dataset.h}`)));
+    if ($("#combineBtn")) $("#combineBtn").onclick = () => combineTrails(t);
+    if ($("#unstrandBtn")) $("#unstrandBtn").onclick = async () => {
+      const u = { ...t, updatedAt: Date.now() };
+      delete u.stranded;
+      try { await pushRecords({ trails: [u] }); await load(); render(); } catch (e) { toast("Couldn't save: " + e.message, 5000); }
+    };
     const pts = (t.route && t.route.length > 1 ? t.route : []).concat(...hikes.slice(0, 5).map((h) => h.track || []));
     if (pts.length > 1) map.fit(pts, 60); else if (head(t)) map.setView(head(t), 14);
     map.draw();
@@ -603,6 +622,54 @@
     const r = await fetch("/api/sync/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trails: [], hikes: [], photos: [], ...body }) });
     if (!r.ok) throw new Error("HTTP " + r.status);
   }
+  // Combine a trail with one that leads to it: "Equine Incline Loop via Del Dios Highland Trail".
+  function combineTrails(t) {
+    const box = $("#combineBox");
+    const near = D.trails
+      .filter((o) => o.id !== t.id && o.route && o.route.length > 1)
+      .map((o) => ({ o, gap: Sources.gapBetween(t, o) }))
+      .filter((x) => x.gap != null && x.gap <= Sources.JOIN_M)
+      .sort((a, b) => a.gap - b.gap)
+      .slice(0, 12);
+    if (!near.length) { box.innerHTML = `<p class="small muted">No saved trail with a path comes within ${Sources.JOIN_M} m of this one. Add the trail that leads to it first.</p>`; return; }
+    box.innerHTML = `
+      <label class="f">Trail that leads to ${esc(t.name)}</label>
+      <select id="cbWith" style="width:100%">${near.map(({ o, gap }) => `<option value="${o.id}">${esc(o.name)} (${gap < 30 ? "connects" : Math.round(gap) + " m apart"})</option>`).join("")}</select>
+      <label class="f">Name</label>
+      <input type="text" id="cbName" style="width:100%">
+      <label class="small"><input type="checkbox" id="cbHide" ${t.stranded ? "disabled" : "checked"}> Hide ${esc(t.name)} from the list as a trail with no direct access</label>
+      <div class="row" style="margin-top:6px"><button class="btn secondary" id="cbCancel">Cancel</button><button class="btn" id="cbSave">Save combined trail</button></div>`;
+    const setName = () => { $("#cbName").value = `${t.name} via ${trailById($("#cbWith").value).name}`; };
+    setName();
+    $("#cbWith").onchange = setName;
+    $("#cbCancel").onclick = () => { box.innerHTML = ""; };
+    $("#cbSave").onclick = async () => {
+      const a = trailById($("#cbWith").value);
+      const c = Sources.combine(t, a);
+      if (!c) return toast("Couldn't join those two paths.");
+      const name = $("#cbName").value.trim() || `${t.name} via ${a.name}`;
+      const now = Date.now();
+      const nt = {
+        id: crypto.randomUUID ? crypto.randomUUID() : String(now), name, region: t.region || a.region || "",
+        route: c.route, hikeType: c.hikeType, distanceM: c.distanceM, gainM: Math.round(Geo.elevationGain(c.route)) || null,
+        location: { lat: c.route[0][0], lon: c.route[0][1] }, links: { ...Sources.linksOf(t) }, sourceUrl: "",
+        stitched: true, stitchedFrom: t.id, pathSource: "manual", createdAt: now, updatedAt: now,
+        notes: `${t.name} plus the way in along ${a.name} (${fmt.dist(c.approachM)} each way).`,
+      };
+      const k = Sources.kindOfUrl(Sources.shareLink(t));
+      if (k) nt.enteredFrom = k;
+      nt.sourceUrl = Sources.shareLink(nt);
+      const recs = [nt];
+      if ($("#cbHide").checked && !t.stranded) recs.push({ ...t, stranded: { via: nt.id, viaName: name, note: `No direct access. Reach it on ${name}.` }, updatedAt: now });
+      try {
+        await pushRecords({ trails: recs });
+        await load();
+        location.hash = `#/trail/${nt.id}`;
+        toast(`Saved ${name}`);
+      } catch (e) { toast("Couldn't save: " + e.message, 5000); }
+    };
+  }
+
   async function saveAsTrail(h, parts) {
     const name = prompt("Name for the new trail", h.name);
     if (!name || !name.trim()) return;

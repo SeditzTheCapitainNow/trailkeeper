@@ -42,6 +42,7 @@
 **Phone app (Android)**
 - **Save trails from FriendHike, Gaia GPS, AllTrails or Wikiloc.** Share or paste the trail's link, and attach the GPX file from its page. You can also import a GPX file, trace a trail on the map, or use a recorded hike as the trail's path.
 - **Load ready-made trails** from OpenStreetMap, the US Forest Service and the National Park Service, plus a curated list of popular hikes for an area.
+- **Trails with no way in get one.** A trail you can only reach by hiking another first (say, a loop that starts partway up a longer trail) gets a combined trail with the way in, like "Equine Incline Loop via Del Dios Highland Trail". You can also combine two trails by hand.
 - **One trail, many sources.** When two sources have the same hike, TrailKeeper keeps one trail with every source's link, takes the path from the best-ranked source, and shares that source's link (see [Trail sources and ranking](#trail-sources-and-ranking)).
 - **Trail map** with clustered trailhead pins, filters (distance, elevation gain, difficulty, rating, favorites, hiked/not hiked) and sorting. *Nearest to me* is one of the sorts.
 - **Favorites, star ratings and difficulty.** Ratings travel with shared trails and are combined, one vote per person.
@@ -97,6 +98,7 @@ trailkeeper/
 │   ├── osm_import.py        trail importer (OpenStreetMap, plus the sources below)
 │   ├── gov_import.py        US Forest Service and National Park Service trails
 │   ├── sources.py           trail sources: ranking, same-hike matching, links
+│   ├── stitch.py            ways in for trails with no trailhead, parking or road nearby
 │   ├── curated_hikes.json   curated list of popular hikes
 │   ├── web/                 the server's web page
 │   └── synology/            ready-to-upload copy for Synology Container Manager
@@ -277,6 +279,17 @@ The path comes from the highest-ranked source:
 A trail with no path yet gets one from any source. Sharing a trail links to the page of the source its path came from; for a path you added yourself, it links to the page you added the trail from (e.g. the Gaia GPS link you pasted). Forest Service and Park Service trails have no web page, so a trail whose path came from them shares its best other link, if any. The server's ranking can be changed with `TK_SOURCE_ORDER`.
 
 **Automatic import vs. pasting links.** OpenStreetMap, the Forest Service and the Park Service publish open data for apps like this, so the server imports from them. FriendHike puts its trail pages behind a Cloudflare bot check (tested from a home network too), and the terms of Gaia GPS (Outside Inc.) and AllTrails forbid automated downloading, so TrailKeeper never fetches pages from those sites: you paste the link and attach the GPX file you downloaded in your browser.
+
+#### Trails with no direct access ("X via Y")
+
+A trail counts as reachable when some point of it is within **200 m of a trailhead, a parking lot or a road**. When the import finds one that isn't, it looks for the shortest way in along other mapped paths (up to about 5 mi) and saves a combined trail named "*Trail* via *Way in*":
+
+- **Loop trail:** the way in, around the loop, and back out. Its length counts all of that.
+- **One-way trail:** the way in, then along the trail, hiked out and back.
+
+Combined trails are added whatever their length (the import's length range doesn't apply to them). In the list, the length filter uses the combined length. The stranded trail itself is kept, with a note that links to the combined trail. It's hidden from the trail list and map by default: turn on **Filter → Show trails with no direct access** (phone) or tick **show … with no direct access** above the trail list (web page). **⋯ → Mark as having direct access** shows one again for good.
+
+**By hand:** on a trail's page, **⋯ → Combine with a trail that leads to it** (phone) or **Combine with a trail that leads to it…** (web page). Pick from the saved trails whose path comes within 300 m, and edit the name. The new trail starts at the other trail's trailhead and counts as a path you added, so imports never replace it. You can also hide the original as having no direct access.
 
 #### Finding a trail
 
