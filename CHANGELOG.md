@@ -20,6 +20,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Download a hike's photos as a ZIP from the server web page; new endpoint `GET /api/hikes/<id>/photos.zip`.
 - Photo spots added after a hike: automatically from photos with GPS (unless the watch marked a spot within 5 minutes), or by tapping the track (phone and web). Added spots are blue; watch spots stay gold. Add photos to a spot, or remove an added spot, from its pop-up.
 
+### Fixed
+- Map number bubbles: trails that share a trailhead stayed bunched in one bubble at every zoom level and couldn't be picked. Tapping a bubble now shows its trails in a strip you scroll left to right, with each trail's length and elevation gain; tap one to select it (phone) or open it (web page).
+
 ## [0.1.0] - 2026-12-20
 
 First public testing version.

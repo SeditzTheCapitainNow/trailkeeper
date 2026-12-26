@@ -1392,7 +1392,7 @@
           markers.push({ type: "pin", lat: ll[0], lon: ll[1], id: t.id, color: hiked.has(t.id) ? "#2b8a3e" : "#e8590c", name: map.zoom >= 13 ? t.name : null });
         } else {
           const ll = map.unproject(g.x, g.y);
-          markers.push({ type: "cluster", lat: ll[0], lon: ll[1], count: g.items.length, members: g.items.map((p) => p.ll) });
+          markers.push({ type: "cluster", lat: ll[0], lon: ll[1], count: g.items.length, members: g.items.map((p) => p.ll), ids: g.items.map((p) => p.t.id) });
         }
       }
       if (sel) {
@@ -1406,10 +1406,38 @@
       window.__tkMarkers = markers.map((m) => ({ type: m.type, count: m.count, id: m.id, xy: map.project(m.lat, m.lon) }));
     };
 
+    // Tapping a number bubble lists its trails in a strip you scroll left to right; tap one to
+    // select it. (Trails that share a trailhead never separate however far you zoom in.)
+    let pickIds = null;
+    const showPicker = () => {
+      const card = $("#tcard");
+      const ts = (pickIds || []).map((id) => list.find((x) => x.id === id)).filter(Boolean)
+        .sort((a, b) => (a.distanceM || 1e12) - (b.distanceM || 1e12));
+      if (!ts.length) { pickIds = null; card.hidden = true; return; }
+      const hiked = new Set(S.hikes.flatMap((h) => Parts.trailIds(h)));
+      card.hidden = false;
+      card.innerHTML = `
+        <div class="row" style="margin-bottom:6px"><b class="grow">${ts.length} trails here</b><button class="link-btn" id="pkClose" aria-label="Close">&#10005;</button></div>
+        <div class="pick-strip">${ts.map((t) => `
+          <button class="pick-card" data-pick="${t.id}">
+            <span class="pick-dot" style="background:${hiked.has(t.id) ? "#2b8a3e" : "#e8590c"}"></span>
+            <b>${esc(t.name)}</b>
+            <span class="small">${t.distanceM ? fmt.dist(t.distanceM) + (t.hikeType === "loop" ? " loop" : t.hikeType ? " round trip" : "") : "Length unknown"}</span>
+            <span class="small muted">${t.gainM != null ? `${fmt.elev(t.gainM)} gain` : "Gain unknown"}</span>
+          </button>`).join("")}</div>`;
+      $("#pkClose").onclick = () => { pickIds = null; card.hidden = true; };
+      $$("[data-pick]", card).forEach((b) => (b.onclick = () => {
+        selected = b.dataset.pick;
+        VIEWS.trails.selected = selected;
+        showCard();
+        map.draw();
+      }));
+    };
+
     const showCard = async () => {
       const card = $("#tcard");
       const t = selected && list.find((x) => x.id === selected);
-      if (!t) { card.hidden = true; return; }
+      if (!t) { if (pickIds) showPicker(); else card.hidden = true; return; }
       const hikes = S.hikes.filter((h) => Parts.onTrail(h, t.id));
       const nPh = photosFor({ trailId: t.id }).length;
       card.hidden = false;
@@ -1424,8 +1452,10 @@
               ${me ? `<span class="badge">${fmt.dist(Geo.dist([me.lat, me.lon], trailHead(t)))} away</span>` : ""}
             </div></div></div>
         ${rateRow(t)}
+        ${pickIds && pickIds.includes(t.id) && pickIds.length > 1 ? `<button class="link-btn small" id="cBack">&#8249; All ${pickIds.length} trails here</button>` : ""}
         <div class="row"><button class="btn secondary" id="cOpen" style="flex:1">Open trail</button><button class="btn" id="cStart" style="flex:1;background:var(--accent);color:var(--on-accent)">&#9654; Start hike</button></div>`;
       bindRateRow(card);
+      if ($("#cBack")) $("#cBack").onclick = () => { selected = null; VIEWS.trails.selected = null; showPicker(); map.draw(); };
       $("#cOpen").onclick = () => go("trail", { id: t.id });
       $("#cStart").onclick = () => Rec.start(t.id);
       const ph = photosFor({ trailId: t.id });
@@ -1447,10 +1477,10 @@
       }
       if (best && best.type === "cluster") {
         selected = null;
-        map.fit(best.members.map((p) => [p[0], p[1]]), 70);
-        if (map.zoom < 15 && Geo.bounds(best.members).n - Geo.bounds(best.members).s < 1e-4) map.setView(map.center, map.zoom + 2);
+        pickIds = best.ids;
       } else {
         selected = best ? best.id : null;
+        if (!best || !(pickIds || []).includes(best.id)) pickIds = null;
       }
       VIEWS.trails.selected = selected;
       showCard();

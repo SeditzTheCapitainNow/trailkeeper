@@ -202,3 +202,11 @@ main.full .filter-note { display: none; }
 /* trail with no direct access */
 .note-box { background: #fff4e6; color: #8a3c00; border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
 .note-box a { color: inherit; font-weight: 600; }
+
+/* trails in a number bubble: scroll left to right, tap one */
+.pick-strip { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.pick-card { flex: 0 0 auto; width: 150px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 2px; text-align: left;
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; cursor: pointer; }
+.pick-card b { font-size: 14px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pick-dot { width: 10px; height: 10px; border-radius: 50%; }
+.link-btn { background: none; border: 0; color: var(--link, var(--accent)); font: inherit; padding: 2px 4px; cursor: pointer; }

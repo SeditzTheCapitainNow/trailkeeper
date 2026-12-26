@@ -136,7 +136,7 @@
           color: highlight.has(t.id) ? "#1971c2" : hiked.has(t.id) ? "#2b8a3e" : "#e8590c", name: map.zoom >= 12 || sel ? t.name : null });
       } else {
         const ll = map.unproject(g.x, g.y);
-        markers.push({ type: "cluster", lat: ll[0], lon: ll[1], count: g.items.length, members: g.items.map((i) => i.ll) });
+        markers.push({ type: "cluster", lat: ll[0], lon: ll[1], count: g.items.length, members: g.items.map((i) => i.ll), ids: g.items.map((i) => i.t.id) });
       }
     }
     map.lines = lines;
@@ -150,6 +150,7 @@
     if (spotMode) return spotMode(ll);
     if (photoTap(px, py)) return;
     closePhotoPop();
+    closePicker();
     let best = null, bestD = 28;
     for (const m of shown) {
       if (m.type !== "pin" && m.type !== "cluster") continue;
@@ -158,9 +159,34 @@
       if (d < bestD) { bestD = d; best = m; }
     }
     if (!best) return;
-    if (best.type === "cluster") map.fit(best.members, 80);
+    if (best.type === "cluster") showPicker(best.ids);
     else location.hash = `#/trail/${best.id}`;
   };
+
+  // Tapping a number bubble lists its trails in a strip you scroll left to right; click one to
+  // open it. (Trails that share a trailhead never separate however far you zoom in.)
+  function closePicker() { const o = $("#mapwrap .pick-pop"); if (o) o.remove(); }
+  function showPicker(ids) {
+    closePicker();
+    const hiked = hikedSet();
+    const ts = ids.map(trailById).filter(Boolean).sort((a, b) => (a.distanceM || 1e12) - (b.distanceM || 1e12));
+    const el = document.createElement("div");
+    el.className = "pick-pop card";
+    el.innerHTML = `
+      <div class="row" style="margin-bottom:6px"><b class="grow">${ts.length} trails here</b><button class="link-btn" data-x title="Close">&#10005;</button></div>
+      <div class="pick-strip">${ts.map((t) => `
+        <button class="pick-card" data-t="${t.id}">
+          <span class="pick-dot" style="background:${hiked.has(t.id) ? "#2b8a3e" : "#e8590c"}"></span>
+          <b>${esc(t.name)}</b>
+          <span class="small">${t.distanceM ? fmt.dist(t.distanceM) + (t.hikeType === "loop" ? " loop" : t.hikeType ? " round trip" : "") : "Length unknown"}</span>
+          <span class="small muted">${t.gainM != null ? `${fmt.elev(t.gainM)} gain` : "Gain unknown"}</span>
+        </button>`).join("")}</div>`;
+    $("#mapwrap").appendChild(el);
+    el.querySelector("[data-x]").onclick = closePicker;
+    el.querySelectorAll("[data-t]").forEach((b) => (b.onclick = () => { closePicker(); location.hash = `#/trail/${b.dataset.t}`; }));
+    const strip = el.querySelector(".pick-strip");
+    strip.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  }
 
   // Tap a photo marker or a watch photo-spot pin: show the photo(s) there.
   // Photos belong to a hike and a photo spot by when they were taken.
